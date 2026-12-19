@@ -2102,7 +2102,11 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
         const textoMomento = (t, fx, fy, v) => {
             if (tipo !== 'M' || t.esMomento) return fmt(Math.abs(v));
             const dx = t.x - centro.x, dy = t.y - centro.y;
-            if (t.qDist) return `(${fmt(t.qDist)} · ${fmt(t.lDist)} · ${fmt(Math.abs(dx))})`;
+            if (t.qDist) {
+                const R = t.qDist * t.lDist;
+                const brazo = R > 0 ? Math.abs(v) / R : 0;
+                return `(${fmt(t.qDist)} · ${fmt(t.lDist)} · ${fmt(brazo)})`;
+            }
             if (Math.abs(fx) < 1e-9 && Math.abs(fy) > 1e-9)
                 return `(${fmt(Math.abs(fy))} · ${fmt(Math.abs(dx))})`;
             if (Math.abs(fy) < 1e-9 && Math.abs(fx) > 1e-9)
@@ -2352,6 +2356,38 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
     let hayRotulas = barras.some(b => b.rotulaN1 || b.rotulaN2);
     let htmlEcuacionesGlobales = "";
 
+    const comprobacionHTML = () => {
+        const fmtC = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
+        const reacciones = nodos.filter(n => n.apoyo && n.reaccion);
+        const sumaRy = reacciones.reduce((a, n) => a + n.reaccion.y, 0);
+        const sumaRx = reacciones.reduce((a, n) => a + n.reaccion.x, 0);
+        return `
+            <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
+            <div class="paso-texto">
+                ΣF<sub>y</sub> = 0: reacciones verticales ${reacciones.map(n => fmtC(n.reaccion.y)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRy)} kN ↑</strong>,
+                que equilibra las cargas verticales aplicadas.<br>
+                ΣF<sub>x</sub> = 0: reacciones horizontales ${reacciones.map(n => fmtC(n.reaccion.x)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRx)} kN</strong>. ✅
+            </div>`;
+    };
+    // Sin rotulas ni separadores tambien se resuelve a mano si es
+    // isostatica: una sola pieza y ecuaciones de equilibrio.
+    const bloqueUnaPieza = () => {
+        const subs = obtenerSubestructuras();
+        const resolucion = subs.length === 1
+            ? generarResolucionAManoHTML(subs, [...barras], [...nodos],
+                [...fuerzasPuntuales], [...fuerzasDistribuidas])
+            : null;
+        if (resolucion) {
+            return `
+                <h2>2. Resolución paso a paso</h2>
+                ${resolucion}
+                ${comprobacionHTML()}`;
+        }
+        return `
+            <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
+            ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}`;
+    };
+
     if (separadoresPresentes || hayRotulas) {
         let subs = obtenerSubestructuras();
         if (subs.length > 1) {
@@ -2401,17 +2437,7 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
             if (resolucionAMano) htmlDespiece += resolucionAMano;
 
             if (resolucionAMano) {
-                const fmtC = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
-                const reacciones = nodos.filter(n => n.apoyo && n.reaccion);
-                const sumaRy = reacciones.reduce((a, n) => a + n.reaccion.y, 0);
-                const sumaRx = reacciones.reduce((a, n) => a + n.reaccion.x, 0);
-                htmlEcuacionesGlobales = `
-                    <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
-                    <div class="paso-texto">
-                        ΣF<sub>y</sub> = 0: reacciones verticales ${reacciones.map(n => fmtC(n.reaccion.y)).join(' + ')} = <strong>${fmtC(sumaRy)} kN ↑</strong>,
-                        que equilibra las cargas verticales aplicadas.<br>
-                        ΣF<sub>x</sub> = 0: reacciones horizontales ${reacciones.map(n => fmtC(n.reaccion.x)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRx)} kN</strong>. ✅
-                    </div>`;
+                htmlEcuacionesGlobales = comprobacionHTML();
             } else {
                 htmlEcuacionesGlobales = `
                     <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
@@ -2419,16 +2445,10 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
                 `;
             }
         } else {
-            htmlEcuacionesGlobales = `
-                <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
-                ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
-            `;
+            htmlEcuacionesGlobales = bloqueUnaPieza();
         }
     } else {
-        htmlEcuacionesGlobales = `
-            <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
-            ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
-        `;
+        htmlEcuacionesGlobales = bloqueUnaPieza();
     }
 
     // --- Generar tres diagramas independientes (N, V, M) sobre la estructura ---

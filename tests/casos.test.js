@@ -463,5 +463,49 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
         contiene('V ≡ 0 en toda la barra'), 1);
 }
 
+// 18. Sin rotulas: inclinada con q + viga con puntual (captura de Jose).
+//     Tambien se resuelve a mano paso a paso.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    sandbox.__reporte = '';
+    const clic = (xm, ym) => lienzo.clic(M + xm * G, M + ym * G);
+    const boton = (id) => elementos[id].clic();
+    boton('btn-barra');
+    clic(3, 11); clic(6, 5);
+    clic(6, 5); clic(11, 5);
+    boton('btn-movil'); clic(3, 11);
+    boton('btn-fijo'); clic(6, 5);
+    boton('btn-fuerza-distribuida');
+    clic(3, 11); clic(6, 5);
+    elementoStub('inp-fd-q1').value = '5';
+    elementoStub('inp-fd-q2').value = '5';
+    boton('btn-aceptar-fd');
+    boton('btn-fuerza-puntual');
+    clic(11, 5);
+    elementoStub('inp-fp-mag').value = '10';
+    elementoStub('inp-fp-ang').value = '0';
+    boton('btn-aceptar-fp');
+    boton('btn-calcular-estructura');
+    const rep = sandbox.__reporte;
+    const contiene = (txt) => rep.includes(txt) ? 1 : 0;
+    cerca('18 informe resolucion a mano', contiene('Resolución paso a paso'), 1);
+    cerca('18 informe 3 pasos', (rep.match(/Paso \d+ ·/g) || []).length, 3);
+    cerca('18 informe sin bloque matricial', contiene('método matricial'), 0);
+}
+
+// 19. Hiperestatica: no inventa pasos, usa el bloque matricial.
+{
+    sandbox.__reporte = '';
+    const a = nodo(0, 0, 'empotrado'), b = nodo(4, 0, 'empotrado');
+    const bar = barra(a, b);
+    montar([a, b], [bar], [], [distribuida(bar, 0, 1, 5, 5)]);
+    const rep = sandbox.__reporte;
+    cerca('19 hiperestatica sin pasos a mano',
+        rep.includes('Resolución paso a paso') ? 1 : 0, 0);
+    cerca('19 hiperestatica bloque matricial',
+        rep.includes('método matricial') ? 1 : 0, 1);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
