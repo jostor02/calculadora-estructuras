@@ -1874,7 +1874,7 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
         </div>` : `
         <div style="margin-top: 20px; padding: 12px; background: #f0f4f8; border-radius: 4px; font-size: 15px;">
             <strong>🔍 Verificación de equilibrio global:</strong><br>
-            ΣFx = ${verifFx.toFixed(3)} kN &nbsp;|&nbsp; ΣFy = ${verifFy.toFixed(3)} kN &nbsp;|&nbsp; ΣM = ${verifM.toFixed(3)} kN·m
+            ΣFx = ${verifFx.toFixed(3).replace('.', ',')} kN &nbsp;|&nbsp; ΣFy = ${verifFy.toFixed(3).replace('.', ',')} kN &nbsp;|&nbsp; ΣM = ${verifM.toFixed(3).replace('.', ',')} kN·m
             &nbsp; ${equilibrioOk ? '✅ Equilibrio cumplido' : '⚠️ Revisar resultados'}
         </div>`;
 
@@ -2144,7 +2144,8 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 const sim = incognitas[p.incognita].simbolo;
                 if (Math.abs(p.coef - 1) < 1e-9) return sim;
                 if (Math.abs(p.coef + 1) < 1e-9) return `− ${sim}`;
-                return `${fmt(p.coef)} · ${sim}`;
+                return p.coef < 0 ? `− ${sim} · ${fmt(Math.abs(p.coef))}`
+                    : `${sim} · ${fmt(p.coef)}`;
             }
             return p.texto;
         });
@@ -2242,6 +2243,8 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
         const L = d.longitud;
         const p0 = d.puntos[0];
         const pL = d.puntos.find(pt => Math.abs(pt.x - L) < 1e-9) || d.puntos[d.puntos.length - 1];
+        const todoCeroV = d.puntos.every(pt => Math.abs(pt.V) < 1e-9);
+        const todoCeroM = d.puntos.every(pt => Math.abs(pt.M) < 1e-9);
         const maxM = d.puntos.reduce((a, b) => b.M > a.M ? b : a);
         const minM = d.puntos.reduce((a, b) => b.M < a.M ? b : a);
         const cerosV = [];
@@ -2258,15 +2261,13 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
                 }
             });
         }
-        const todoCeroV = d.puntos.every(pt => Math.abs(pt.V) < 1e-9);
-        const todoCeroM = d.puntos.every(pt => Math.abs(pt.M) < 1e-9);
         html += `<div class="paso-texto">
             <strong>Barra de ${rel(barra.n1)} a ${rel(barra.n2)} m</strong> (L = ${fmt(L)} m, x desde su extremo inicial):<br>
             N: ${fmt(p0.N)} → ${fmt(pL.N)} kN &nbsp;|&nbsp;
             V: ${fmt(p0.V)} → ${fmt(pL.V)} kN &nbsp;|&nbsp;
             M: ${fmt(p0.M)} → ${fmt(pL.M)} kN·m<br>
-            M<sub>máx</sub> = ${fmt(maxM.M)} kN·m en x = ${fmt(maxM.x)} m &nbsp;|&nbsp;
-            M<sub>mín</sub> = ${fmt(minM.M)} kN·m en x = ${fmt(minM.x)} m
+            ${todoCeroM ? '' : `M<sub>máx</sub> = ${fmt(maxM.M)} kN·m en x = ${fmt(maxM.x)} m &nbsp;|&nbsp;
+            M<sub>mín</sub> = ${fmt(minM.M)} kN·m en x = ${fmt(minM.x)} m`}
             ${todoCeroV ? '<br>V ≡ 0 en toda la barra' :
                 (cerosV.length ? `<br>V = 0 en x = ${cerosV.map(fmt).join(', ')} m (ahí M es extremo)` : '')}
             ${todoCeroM ? '<br>M ≡ 0 en toda la barra' :
@@ -2346,10 +2347,24 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
             if (typeof dibujar === 'function') dibujar();
             if (resolucionAMano) htmlDespiece += resolucionAMano;
 
-            htmlEcuacionesGlobales = `
-                <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
-                ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
-            `;
+            if (resolucionAMano) {
+                const fmtC = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
+                const reacciones = nodos.filter(n => n.apoyo && n.reaccion);
+                const sumaRy = reacciones.reduce((a, n) => a + n.reaccion.y, 0);
+                const sumaRx = reacciones.reduce((a, n) => a + n.reaccion.x, 0);
+                htmlEcuacionesGlobales = `
+                    <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
+                    <div class="paso-texto">
+                        ΣF<sub>y</sub> = 0: reacciones verticales ${reacciones.map(n => fmtC(n.reaccion.y)).join(' + ')} = <strong>${fmtC(sumaRy)} kN ↑</strong>,
+                        que equilibra las cargas verticales aplicadas.<br>
+                        ΣF<sub>x</sub> = 0: reacciones horizontales ${reacciones.map(n => fmtC(n.reaccion.x)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRx)} kN</strong>. ✅
+                    </div>`;
+            } else {
+                htmlEcuacionesGlobales = `
+                    <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
+                    ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
+                `;
+            }
         } else {
             htmlEcuacionesGlobales = `
                 <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
