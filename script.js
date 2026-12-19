@@ -1,0 +1,2168 @@
+// ============================================================
+// script.js – Lógica principal de la calculadora de estructuras
+// ============================================================
+
+const canvas = document.getElementById('lienzo');
+const ctx = canvas.getContext('2d');
+
+const GRID_SIZE = 40;
+const MARGIN = 40;
+
+// Estado global
+let nodos = [];
+let barras = [];
+let fuerzasPuntuales = [];
+let fuerzasDistribuidas = [];
+
+// "Separadores": círculos puramente visuales/organizativos que se colocan
+// sobre una barra con la herramienta "Separador". NO son nodos: no tienen
+// grados de libertad, no se añaden al array `nodos` y no participan en el
+// ensamblaje de la matriz de rigidez ni en ningún cálculo estructural. Su
+// única función es ayudar a trocear, de cara al informe, una estructura
+// extensa o compleja en tramos más sencillos de calcular por separado.
+// Cada separador es: { barra, x, y, t } (t = posición relativa 0..1 en la barra).
+let separadores = [];
+
+// Herramientas y estados auxiliares
+let herramientaActual = 'seleccionar';
+let nodoSeleccionado = null;
+let puntoInicioDistribuida = null;
+let elementoSeleccionadoUI = null;
+
+let pendienteFuerzaPuntual = null;
+let pendienteFuerzaDistribuida = null;
+
+// --- FUNCIONES DE HERRAMIENTAS --- (sin cambios)
+function cambiarHerramienta(herramienta, botonID) {
+    herramientaActual = herramienta;
+    nodoSeleccionado = null;
+    puntoInicioDistribuida = null;
+    elementoSeleccionadoUI = null;
+
+    document.querySelectorAll('.btn-herramienta').forEach(btn => btn.classList.remove('activo'));
+    if (botonID) {
+        document.getElementById(botonID).classList.add('activo');
+    }
+    dibujar();
+}
+
+// Eventos de botones (sin cambios)
+document.getElementById('btn-seleccionar').addEventListener('click', () => cambiarHerramienta('seleccionar', 'btn-seleccionar'));
+document.getElementById('btn-nodo').addEventListener('click', () => cambiarHerramienta('nodo', 'btn-nodo'));
+document.getElementById('btn-barra').addEventListener('click', () => cambiarHerramienta('barra', 'btn-barra'));
+document.getElementById('btn-cable').addEventListener('click', () => cambiarHerramienta('cable', 'btn-cable'));
+document.getElementById('btn-rotula').addEventListener('click', () => cambiarHerramienta('rotula', 'btn-rotula'));
+document.getElementById('btn-separador').addEventListener('click', () => cambiarHerramienta('separador', 'btn-separador'));
+document.getElementById('btn-fijo').addEventListener('click', () => cambiarHerramienta('fijo', 'btn-fijo'));
+document.getElementById('btn-movil').addEventListener('click', () => cambiarHerramienta('movil', 'btn-movil'));
+if (document.getElementById('btn-empotrado')) {
+    document.getElementById('btn-empotrado').addEventListener('click', () => cambiarHerramienta('empotrado', 'btn-empotrado'));
+}
+document.getElementById('btn-fuerza-puntual').addEventListener('click', () => cambiarHerramienta('fuerza-puntual', 'btn-fuerza-puntual'));
+document.getElementById('btn-fuerza-distribuida').addEventListener('click', () => cambiarHerramienta('fuerza-distribuida', 'btn-fuerza-distribuida'));
+
+// --- MODALES (sin cambios) ---
+function abrirModal(id) {
+    document.getElementById(id).classList.add('activo');
+}
+
+function cerrarModal(id) {
+    document.getElementById(id).classList.remove('activo');
+    pendienteFuerzaPuntual = null;
+    pendienteFuerzaDistribuida = null;
+    dibujar();
+}
+
+// Aceptar fuerza puntual
+document.getElementById('btn-aceptar-fp').addEventListener('click', () => {
+    let mag = parseFloat(document.getElementById('inp-fp-mag').value);
+    let ang = parseFloat(document.getElementById('inp-fp-ang').value);
+    if (!isNaN(mag) && !isNaN(ang) && pendienteFuerzaPuntual) {
+        fuerzasPuntuales.push({
+            barra: pendienteFuerzaPuntual.barra,
+            x: pendienteFuerzaPuntual.x,
+            y: pendienteFuerzaPuntual.y,
+            t: pendienteFuerzaPuntual.t,
+            magnitud: mag,
+            angulo: ang
+        });
+    }
+    cerrarModal('modal-fuerza-puntual');
+});
+
+// Aceptar fuerza distribuida
+document.getElementById('btn-aceptar-fd').addEventListener('click', () => {
+    let q1 = parseFloat(document.getElementById('inp-fd-q1').value);
+    let q2 = parseFloat(document.getElementById('inp-fd-q2').value);
+    if (!isNaN(q1) && !isNaN(q2) && pendienteFuerzaDistribuida) {
+        fuerzasDistribuidas.push({
+            barra: pendienteFuerzaDistribuida.barra,
+            p1: pendienteFuerzaDistribuida.p1,
+            p2: pendienteFuerzaDistribuida.p2,
+            q1: q1,
+            q2: q2
+        });
+    }
+    cerrarModal('modal-fuerza-distribuida');
+});
+
+// Eliminar elemento (sin cambios)
+document.getElementById('btn-eliminar-elemento').addEventListener('click', () => {
+    if (!elementoSeleccionadoUI) return;
+    const { tipo, datos } = elementoSeleccionadoUI;
+    if (tipo === 'nodo') {
+        barras = barras.filter(b => b.n1 !== datos && b.n2 !== datos);
+        nodos = nodos.filter(n => n !== datos);
+        limpiarFuerzasHuerfanas();
+    } else if (tipo === 'barra') {
+        barras = barras.filter(b => b !== datos);
+        limpiarFuerzasHuerfanas();
+    } else if (tipo === 'fp') {
+        fuerzasPuntuales = fuerzasPuntuales.filter(f => f !== datos);
+    } else if (tipo === 'fd') {
+        fuerzasDistribuidas = fuerzasDistribuidas.filter(f => f !== datos);
+    } else if (tipo === 'separador') {
+        separadores = separadores.filter(s => s !== datos);
+    }
+    elementoSeleccionadoUI = null;
+    cerrarModal('modal-edicion');
+});
+
+function limpiarFuerzasHuerfanas() {
+    fuerzasPuntuales = fuerzasPuntuales.filter(f => barras.includes(f.barra));
+    fuerzasDistribuidas = fuerzasDistribuidas.filter(f => barras.includes(f.barra));
+    separadores = separadores.filter(s => barras.includes(s.barra));
+}
+
+// --- EDITOR DINÁMICO EN EL MODAL DE EDICIÓN (sin cambios) ---
+function mostrarEditorElemento() {
+    const contenedor = document.getElementById('contenido-editor');
+    if (!contenedor) {
+        console.error('No se encontró el contenedor #contenido-editor');
+        return;
+    }
+    if (!elementoSeleccionadoUI) {
+        contenedor.innerHTML = '<p>No hay elemento seleccionado.</p>';
+        return;
+    }
+    const { tipo, datos } = elementoSeleccionadoUI;
+    let html = '';
+
+    if (tipo === 'nodo') {
+        const apoyoActual = datos.apoyo || 'ninguno';
+        const angulo = datos.anguloApoyo !== undefined ? datos.anguloApoyo : 0;
+        html = `
+            <p><strong>Nodo</strong> en (${(datos.x-MARGIN)/GRID_SIZE}, ${(datos.y-MARGIN)/GRID_SIZE}) m</p>
+            <div class="modal-grupo">
+                <label>Apoyo:</label>
+                <select id="edit-apoyo">
+                    <option value="ninguno" ${apoyoActual==='ninguno'?'selected':''}>Ninguno</option>
+                    <option value="fijo" ${apoyoActual==='fijo'?'selected':''}>Fijo (articulación)</option>
+                    <option value="movil" ${apoyoActual==='movil'?'selected':''}>Móvil</option>
+                    <option value="empotrado" ${apoyoActual==='empotrado'?'selected':''}>Empotrado</option>
+                </select>
+            </div>
+            <div id="control-angulo" style="${apoyoActual==='ninguno'?'display:none':''}">
+                <div class="modal-grupo">
+                    <label>Ángulo del apoyo:</label>
+                    <span id="angulo-actual">${angulo}°</span>
+                </div>
+                <div class="modal-grupo" style="justify-content: center; gap: 10px;">
+                    <button class="btn-modal btn-accion" id="btn-girar-45" style="padding: 4px 12px;">-45°</button>
+                    <button class="btn-modal btn-accion" id="btn-girar+45" style="padding: 4px 12px;">+45°</button>
+                </div>
+            </div>
+        `;
+    } else if (tipo === 'barra') {
+        const esCable = datos.esCable || false;
+        const fuerza = datos.fuerzaAxial !== undefined ? datos.fuerzaAxial : null;
+        const activo = datos.activoCable !== undefined ? datos.activoCable : true;
+        html = `
+            <p><strong>Barra</strong> entre nodos (${(datos.n1.x-MARGIN)/GRID_SIZE}, ${(datos.n1.y-MARGIN)/GRID_SIZE}) y (${(datos.n2.x-MARGIN)/GRID_SIZE}, ${(datos.n2.y-MARGIN)/GRID_SIZE})</p>
+            <div class="modal-grupo">
+                <label>Es Cable:</label>
+                <input type="checkbox" id="edit-cable" ${esCable?'checked':''}>
+            </div>
+            <div class="modal-grupo">
+                <label>Rótula en extremo 1:</label>
+                <input type="checkbox" id="edit-rotula-n1" ${datos.rotulaN1?'checked':''} ${esCable?'disabled':''}>
+            </div>
+            <div class="modal-grupo">
+                <label>Rótula en extremo 2:</label>
+                <input type="checkbox" id="edit-rotula-n2" ${datos.rotulaN2?'checked':''} ${esCable?'disabled':''}>
+            </div>
+            <p style="font-size:12px;color:#7f8c8d;margin:4px 0;">La rótula libera el giro en ese extremo de esta barra: el momento ahí será cero.</p>
+            ${esCable ? `
+                <div style="margin-top: 8px; padding: 8px; background: #f0f0f0; border-radius: 4px;">
+                    <p style="margin:0; font-size:14px;">
+                        Estado: ${activo ? '✅ Activo (trabajando a tracción)' : '❌ Inactivo (flojo)'}
+                        ${fuerza !== null ? `<br>Fuerza axial: ${fuerza.toFixed(2)} kN` : ''}
+                    </p>
+                </div>
+            ` : ''}
+        `;
+    } else if (tipo === 'fp') {
+        html = `
+            <p><strong>Fuerza Puntual</strong> sobre barra</p>
+            <div class="modal-grupo">
+                <label>Magnitud (kN):</label>
+                <input type="number" id="edit-fp-mag" value="${datos.magnitud}">
+            </div>
+            <div class="modal-grupo">
+                <label>Ángulo (grados):</label>
+                <input type="number" id="edit-fp-ang" value="${datos.angulo}">
+            </div>
+        `;
+    } else if (tipo === 'fd') {
+        html = `
+            <p><strong>Fuerza Distribuida</strong> sobre barra</p>
+            <div class="modal-grupo">
+                <label>q1 (kN/m):</label>
+                <input type="number" id="edit-fd-q1" value="${datos.q1}">
+            </div>
+            <div class="modal-grupo">
+                <label>q2 (kN/m):</label>
+                <input type="number" id="edit-fd-q2" value="${datos.q2}">
+            </div>
+        `;
+    } else if (tipo === 'separador') {
+        html = `
+            <p><strong>Separador de Estructura</strong></p>
+            <p style="font-size: 13px; color:#7f8c8d;">
+                Este círculo no es un nodo estructural: no tiene grados de libertad
+                ni interviene en el cálculo matricial. Solo indica, de cara al
+                informe, un punto por donde conviene dividir la estructura en
+                tramos más sencillos de calcular por separado.
+            </p>
+        `;
+    }
+
+    if (tipo !== 'separador') {
+        html += `
+            <div style="margin-top: 12px;">
+                <button class="btn-modal btn-aceptar" id="btn-guardar-edicion" style="width:100%;">Guardar Cambios</button>
+            </div>
+        `;
+    }
+    contenedor.innerHTML = html;
+
+    const btnGuardar = document.getElementById('btn-guardar-edicion');
+    if (btnGuardar) btnGuardar.addEventListener('click', guardarCambiosElemento);
+
+    const btnMenos = document.getElementById('btn-girar-45');
+    const btnMas = document.getElementById('btn-girar+45');
+    if (btnMenos && btnMas) {
+        btnMenos.addEventListener('click', () => {
+            if (elementoSeleccionadoUI && elementoSeleccionadoUI.tipo === 'nodo') {
+                const nodo = elementoSeleccionadoUI.datos;
+                nodo.anguloApoyo = ((nodo.anguloApoyo || 0) - 45 + 360) % 360;
+                actualizarAnguloDisplay(nodo.anguloApoyo);
+            }
+        });
+        btnMas.addEventListener('click', () => {
+            if (elementoSeleccionadoUI && elementoSeleccionadoUI.tipo === 'nodo') {
+                const nodo = elementoSeleccionadoUI.datos;
+                nodo.anguloApoyo = ((nodo.anguloApoyo || 0) + 45) % 360;
+                actualizarAnguloDisplay(nodo.anguloApoyo);
+            }
+        });
+    }
+
+    const selectApoyo = document.getElementById('edit-apoyo');
+    if (selectApoyo) {
+        selectApoyo.addEventListener('change', function() {
+            const control = document.getElementById('control-angulo');
+            if (this.value === 'ninguno') {
+                control.style.display = 'none';
+            } else {
+                control.style.display = 'block';
+            }
+        });
+    }
+}
+
+function actualizarAnguloDisplay(angulo) {
+    const span = document.getElementById('angulo-actual');
+    if (span) span.textContent = angulo + '°';
+}
+
+function guardarCambiosElemento() {
+    if (!elementoSeleccionadoUI) return;
+    const { tipo, datos } = elementoSeleccionadoUI;
+
+    if (tipo === 'nodo') {
+        const apoyo = document.getElementById('edit-apoyo').value;
+        datos.apoyo = apoyo === 'ninguno' ? null : apoyo;
+        if (!datos.anguloApoyo) datos.anguloApoyo = 0;
+    } else if (tipo === 'barra') {
+        datos.esCable = document.getElementById('edit-cable').checked;
+        datos.rotulaN1 = !datos.esCable && document.getElementById('edit-rotula-n1').checked;
+        datos.rotulaN2 = !datos.esCable && document.getElementById('edit-rotula-n2').checked;
+        if (datos.esCable) {
+            datos.activoCable = true;
+        }
+    } else if (tipo === 'fp') {
+        const mag = parseFloat(document.getElementById('edit-fp-mag').value);
+        const ang = parseFloat(document.getElementById('edit-fp-ang').value);
+        if (!isNaN(mag)) datos.magnitud = mag;
+        if (!isNaN(ang)) datos.angulo = ang;
+    } else if (tipo === 'fd') {
+        const q1 = parseFloat(document.getElementById('edit-fd-q1').value);
+        const q2 = parseFloat(document.getElementById('edit-fd-q2').value);
+        if (!isNaN(q1)) datos.q1 = q1;
+        if (!isNaN(q2)) datos.q2 = q2;
+    }
+
+    cerrarModal('modal-edicion');
+    dibujar();
+}
+
+// --- FUNCIONES AUXILIARES (sin cambios) ---
+function obtenerPuntoEnBarra(px, py) {
+    let threshold = 12;
+    for (let b of barras) {
+        let x1 = b.n1.x, y1 = b.n1.y, x2 = b.n2.x, y2 = b.n2.y;
+        let l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+        if (l2 === 0) continue;
+        let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+        t = Math.max(0, Math.min(1, t));
+        let projX = x1 + t * (x2 - x1), projY = y1 + t * (y2 - y1);
+        if (Math.sqrt((px - projX) ** 2 + (py - projY) ** 2) < threshold) {
+            return { barra: b, x: projX, y: projY, t: t };
+        }
+    }
+    return null;
+}
+
+function buscarElementoCercano(x, y) {
+    let n = nodos.find(n => Math.sqrt((n.x - x) ** 2 + (n.y - y) ** 2) < 20);
+    if (n) return { tipo: 'nodo', datos: n };
+
+    let sep = separadores.find(s => Math.sqrt((s.x - x) ** 2 + (s.y - y) ** 2) < 15);
+    if (sep) return { tipo: 'separador', datos: sep };
+
+    let fp = fuerzasPuntuales.find(f => Math.sqrt((f.x - x) ** 2 + (f.y - y) ** 2) < 15);
+    if (fp) return { tipo: 'fp', datos: fp };
+
+    let fd = fuerzasDistribuidas.find(f => {
+        let mx = (f.p1.x + f.p2.x) / 2, my = (f.p1.y + f.p2.y) / 2;
+        return Math.sqrt((mx - x) ** 2 + (my - y) ** 2) < 30;
+    });
+    if (fd) return { tipo: 'fd', datos: fd };
+
+    let b = obtenerPuntoEnBarra(x, y);
+    if (b) return { tipo: 'barra', datos: b.barra };
+
+    return null;
+}
+
+// --- DIVIDIR BARRA EN UN PUNTO ---
+// Al partir una barra hay que reasignar cargas y separadores a los nuevos
+// tramos y reescalar sus posiciones relativas t, que pasan a referirse al
+// tramo. Una distribuida que cruza el corte se parte en dos, interpolando q.
+function dividirBarraEnPunto(barra, x, y, nuevoNodo) {
+    let dx = barra.n2.x - barra.n1.x;
+    let dy = barra.n2.y - barra.n1.y;
+    let L2 = dx * dx + dy * dy;
+    if (L2 === 0) return null;
+    let tCorte = ((x - barra.n1.x) * dx + (y - barra.n1.y) * dy) / L2;
+    tCorte = Math.max(0.001, Math.min(0.999, tCorte));
+
+    if (!nuevoNodo) {
+        let nX = barra.n1.x + tCorte * dx;
+        let nY = barra.n1.y + tCorte * dy;
+        let existing = nodos.find(n => Math.abs(n.x - nX) < 2 && Math.abs(n.y - nY) < 2);
+        if (existing) {
+            nuevoNodo = existing;
+        } else {
+            nuevoNodo = { x: nX, y: nY, apoyo: null, anguloApoyo: 0 };
+            nodos.push(nuevoNodo);
+        }
+    }
+
+    let n1 = barra.n1;
+    let n2 = barra.n2;
+    barras = barras.filter(b => b !== barra);
+
+    let barra1 = { n1: n1, n2: nuevoNodo, esCable: barra.esCable,
+                   rotulaN1: !!barra.rotulaN1, rotulaN2: false, activoCable: true };
+    let barra2 = { n1: nuevoNodo, n2: n2, esCable: barra.esCable,
+                   rotulaN1: false, rotulaN2: !!barra.rotulaN2, activoCable: true };
+    barras.push(barra1, barra2);
+
+    const tDePunto = (px, py) => ((px - n1.x) * dx + (py - n1.y) * dy) / L2;
+    const puntoEn = (t) => ({ x: n1.x + t * dx, y: n1.y + t * dy, t });
+
+    fuerzasPuntuales.forEach(fp => {
+        if (fp.barra !== barra) return;
+        const t = tDePunto(fp.x, fp.y);
+        if (t <= tCorte) { fp.barra = barra1; fp.t = t / tCorte; }
+        else { fp.barra = barra2; fp.t = (t - tCorte) / (1 - tCorte); }
+    });
+
+    const nuevasDistribuidas = [];
+    fuerzasDistribuidas.forEach(fd => {
+        if (fd.barra !== barra) { nuevasDistribuidas.push(fd); return; }
+        const a = Math.min(fd.p1.t, fd.p2.t);
+        const b = Math.max(fd.p1.t, fd.p2.t);
+        const qEn = (t) => fd.q1 + (fd.q2 - fd.q1) * ((t - a) / Math.max(b - a, 1e-12));
+        const trozos = [
+            { desde: a, hasta: Math.min(b, tCorte), destino: barra1, t0: 0, t1: tCorte },
+            { desde: Math.max(a, tCorte), hasta: b, destino: barra2, t0: tCorte, t1: 1 }
+        ];
+        trozos.forEach(tr => {
+            if (tr.hasta - tr.desde < 1e-9) return;
+            const p1 = puntoEn(tr.desde), p2 = puntoEn(tr.hasta);
+            p1.t = (tr.desde - tr.t0) / (tr.t1 - tr.t0);
+            p2.t = (tr.hasta - tr.t0) / (tr.t1 - tr.t0);
+            nuevasDistribuidas.push({
+                barra: tr.destino, p1, p2,
+                q1: qEn(tr.desde), q2: qEn(tr.hasta)
+            });
+        });
+    });
+    fuerzasDistribuidas = nuevasDistribuidas;
+
+    separadores = separadores.filter(sep => {
+        if (sep.barra !== barra) return true;
+        if (Math.abs(sep.t - tCorte) < 1e-9) return false; // coincide con el nodo
+        if (sep.t < tCorte) { sep.barra = barra1; sep.t = sep.t / tCorte; }
+        else { sep.barra = barra2; sep.t = (sep.t - tCorte) / (1 - tCorte); }
+        return true;
+    });
+
+    return { barra1, barra2, nodoIntermedio: nuevoNodo };
+}
+
+// --- EVENTO CLICK EN LIENZO (MODIFICADO: snap a 0.5 m) ---
+canvas.addEventListener('click', function (event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+
+    if (x < MARGIN || y < MARGIN) return;
+
+    // Snap a 0.5 m (GRID_SIZE/2 = 20 píxeles)
+    const halfGrid = GRID_SIZE / 2;
+    const snappedX = Math.round((x - MARGIN) / halfGrid) * halfGrid + MARGIN;
+    const snappedY = Math.round((y - MARGIN) / halfGrid) * halfGrid + MARGIN;
+
+    const nodoExistente = nodos.find(n =>
+        Math.abs(n.x - snappedX) < 5 && Math.abs(n.y - snappedY) < 5
+    );
+
+    if (herramientaActual === 'seleccionar') {
+        elementoSeleccionadoUI = buscarElementoCercano(x, y);
+        if (elementoSeleccionadoUI) {
+            abrirModal('modal-edicion');
+            mostrarEditorElemento();
+        } else {
+            elementoSeleccionadoUI = null;
+            dibujar();
+        }
+        return;
+    }
+
+    if (herramientaActual === 'nodo') {
+        if (!nodoExistente) {
+            nodos.push({ x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 });
+        }
+        dibujar();
+        return;
+    }
+
+    if (herramientaActual === 'barra' || herramientaActual === 'cable') {
+        let nodoDestino = nodoExistente;
+        if (!nodoDestino) {
+            nodoDestino = { x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 };
+            nodos.push(nodoDestino);
+        }
+        if (nodoSeleccionado === null) {
+            nodoSeleccionado = nodoDestino;
+        } else {
+            if (nodoSeleccionado !== nodoDestino) {
+                const conexionExiste = barras.some(b =>
+                    (b.n1 === nodoSeleccionado && b.n2 === nodoDestino) ||
+                    (b.n1 === nodoDestino && b.n2 === nodoSeleccionado)
+                );
+                if (!conexionExiste) {
+                    barras.push({
+                        n1: nodoSeleccionado,
+                        n2: nodoDestino,
+                        esCable: herramientaActual === 'cable',
+                        rotulaN1: false,
+                        rotulaN2: false,
+                        activoCable: true
+                    });
+                }
+            }
+            nodoSeleccionado = null;
+        }
+        dibujar();
+        return;
+    }
+
+    // Herramienta RÓTULA: libera el giro en el extremo de barra más cercano
+    // al clic. Es una articulación estructural real (momento cero ahí).
+    if (herramientaActual === 'rotula') {
+        let pt = obtenerPuntoEnBarra(x, y);
+        if (pt && !pt.barra.esCable) {
+            if (pt.t <= 0.5) pt.barra.rotulaN1 = !pt.barra.rotulaN1;
+            else pt.barra.rotulaN2 = !pt.barra.rotulaN2;
+        }
+        dibujar();
+        return;
+    }
+
+    // Herramienta SEPARADOR (solo visual, para el despiece del informe)
+    if (herramientaActual === 'separador') {
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        if (pt && pt.t > 0.02 && pt.t < 0.98) {
+            let existente = separadores.find(s =>
+                s.barra === pt.barra && Math.abs(s.x - pt.x) < 10 && Math.abs(s.y - pt.y) < 10
+            );
+            if (existente) {
+                separadores = separadores.filter(s => s !== existente);
+            } else {
+                separadores.push({ barra: pt.barra, x: pt.x, y: pt.y, t: pt.t });
+            }
+        }
+        dibujar();
+        return;
+    }
+
+    if (herramientaActual === 'fijo' && nodoExistente) {
+        nodoExistente.apoyo = (nodoExistente.apoyo === 'fijo') ? null : 'fijo';
+        if (nodoExistente.apoyo) nodoExistente.anguloApoyo = nodoExistente.anguloApoyo || 0;
+        dibujar();
+        return;
+    }
+
+    if (herramientaActual === 'movil' && nodoExistente) {
+        nodoExistente.apoyo = (nodoExistente.apoyo === 'movil') ? null : 'movil';
+        if (nodoExistente.apoyo) nodoExistente.anguloApoyo = nodoExistente.anguloApoyo || 0;
+        dibujar();
+        return;
+    }
+
+    if (herramientaActual === 'empotrado' && nodoExistente) {
+        nodoExistente.apoyo = (nodoExistente.apoyo === 'empotrado') ? null : 'empotrado';
+        if (nodoExistente.apoyo) nodoExistente.anguloApoyo = nodoExistente.anguloApoyo || 0;
+        dibujar();
+        return;
+    }
+
+    if (herramientaActual === 'fuerza-puntual') {
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        if (pt) {
+            // La carga queda sobre la barra (proyección), no en el punto
+            // de la rejilla si la barra es inclinada.
+            pendienteFuerzaPuntual = pt;
+            abrirModal('modal-fuerza-puntual');
+        }
+        return;
+    }
+
+    if (herramientaActual === 'fuerza-distribuida') {
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        if (pt) {
+            if (!puntoInicioDistribuida) {
+                puntoInicioDistribuida = pt;
+            } else {
+                if (pt.barra === puntoInicioDistribuida.barra) {
+                    let p1 = puntoInicioDistribuida.t < pt.t ? puntoInicioDistribuida : pt;
+                    let p2 = puntoInicioDistribuida.t < pt.t ? pt : puntoInicioDistribuida;
+                    pendienteFuerzaDistribuida = { barra: pt.barra, p1: p1, p2: p2 };
+                    abrirModal('modal-fuerza-distribuida');
+                }
+                puntoInicioDistribuida = null;
+            }
+        }
+        dibujar();
+        return;
+    }
+
+    dibujar();
+});
+
+// --- FUNCIONES DE DIBUJO (sin cambios en apoyos, solo ajuste en la grilla) ---
+
+function dibujarApoyoFijo(x, y, anguloGrados = 0) {
+    const rad = anguloGrados * Math.PI / 180;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rad);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-15, 20);
+    ctx.lineTo(15, 20);
+    ctx.closePath();
+    ctx.fillStyle = '#95a5a6';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#7f8c8d';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-22, 20);
+    ctx.lineTo(22, 20);
+    ctx.stroke();
+    for (let i = -18; i <= 18; i += 6) {
+        ctx.beginPath();
+        ctx.moveTo(i, 20);
+        ctx.lineTo(i - 6, 26);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+function dibujarApoyoMovil(x, y, anguloGrados = 0) {
+    const rad = anguloGrados * Math.PI / 180;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rad);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-15, 16);
+    ctx.lineTo(15, 16);
+    ctx.closePath();
+    ctx.fillStyle = '#95a5a6';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#7f8c8d';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-7, 21, 4, 0, Math.PI * 2);
+    ctx.arc(7, 21, 4, 0, Math.PI * 2);
+    ctx.fillStyle = 'white';
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-22, 25);
+    ctx.lineTo(22, 25);
+    ctx.stroke();
+    ctx.restore();
+}
+
+function dibujarApoyoEmpotrado(x, y, anguloGrados = 0) {
+    const rad = anguloGrados * Math.PI / 180;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rad);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-15, 20);
+    ctx.lineTo(15, 20);
+    ctx.closePath();
+    ctx.fillStyle = '#2c3e50';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#1a252f';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-22, 20);
+    ctx.lineTo(22, 20);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-22, 26);
+    ctx.lineTo(22, 26);
+    ctx.stroke();
+    ctx.restore();
+}
+
+// Rótulas estructurales: círculo blanco sobre la barra, junto al extremo
+// liberado. Se distingue del separador (morado) y del nodo (rojo).
+function dibujarRotulas() {
+    barras.forEach(barra => {
+        if (barra.esCable) return;
+        const dx = barra.n2.x - barra.n1.x;
+        const dy = barra.n2.y - barra.n1.y;
+        const L = Math.sqrt(dx * dx + dy * dy);
+        if (L === 0) return;
+        const ux = dx / L, uy = dy / L;
+        const extremos = [];
+        if (barra.rotulaN1) extremos.push({ x: barra.n1.x + ux * 16, y: barra.n1.y + uy * 16 });
+        if (barra.rotulaN2) extremos.push({ x: barra.n2.x - ux * 16, y: barra.n2.y - uy * 16 });
+        extremos.forEach(pt => {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#2c3e50';
+            ctx.lineWidth = 2.5;
+            ctx.fill();
+            ctx.stroke();
+        });
+    });
+}
+
+function dibujarFuerzas() {
+    fuerzasDistribuidas.forEach(f => {
+        let dx = f.barra.n2.x - f.barra.n1.x;
+        let dy = f.barra.n2.y - f.barra.n1.y;
+        let anguloBarra = Math.atan2(dy, dx);
+        let nx = Math.cos(anguloBarra - Math.PI / 2);
+        let ny = Math.sin(anguloBarra - Math.PI / 2);
+        let maxQ = Math.max(Math.abs(f.q1), Math.abs(f.q2));
+        let factor = maxQ > 0 ? 40 / maxQ : 1;
+        let dirBox = (f.q1 >= 0 || f.q2 >= 0) ? 1 : -1;
+        let h1 = Math.abs(f.q1) * factor * dirBox;
+        let h2 = Math.abs(f.q2) * factor * dirBox;
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f);
+        ctx.save();
+        ctx.fillStyle = esSeleccionada ? 'rgba(230, 126, 34, 0.3)' : 'rgba(142, 68, 173, 0.2)';
+        ctx.strokeStyle = esSeleccionada ? '#d35400' : '#8e44ad';
+        ctx.lineWidth = esSeleccionada ? 3 : 2;
+        ctx.beginPath();
+        ctx.moveTo(f.p1.x, f.p1.y);
+        ctx.lineTo(f.p2.x, f.p2.y);
+        ctx.lineTo(f.p2.x + nx * h2, f.p2.y + ny * h2);
+        ctx.lineTo(f.p1.x + nx * h1, f.p1.y + ny * h1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = esSeleccionada ? '#d35400' : '#8e44ad';
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'center';
+        let midX = (f.p1.x + f.p2.x) / 2 + nx * ((h1 + h2) / 2 + 15);
+        let midY = (f.p1.y + f.p2.y) / 2 + ny * ((h1 + h2) / 2 + 15);
+        ctx.fillText(f.q1 === f.q2 ? `q = ${f.q1} kN/m` : `${f.q1} a ${f.q2} kN/m`, midX, midY);
+        ctx.restore();
+    });
+
+    fuerzasPuntuales.forEach(f => {
+        let dx = f.barra.n2.x - f.barra.n1.x;
+        let dy = f.barra.n2.y - f.barra.n1.y;
+        let anguloBarra = Math.atan2(dy, dx);
+        let anguloFuerza = anguloBarra + Math.PI / 2 + (f.angulo * Math.PI / 180);
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f);
+        let length = f.magnitud >= 0 ? 45 : -45;
+        let startX = f.x - Math.cos(anguloFuerza) * length;
+        let startY = f.y - Math.sin(anguloFuerza) * length;
+        ctx.save();
+        ctx.strokeStyle = esSeleccionada ? '#d35400' : '#8e44ad';
+        ctx.fillStyle = esSeleccionada ? '#d35400' : '#8e44ad';
+        ctx.lineWidth = esSeleccionada ? 4 : 3;
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(f.x, f.y);
+        ctx.stroke();
+        let puntaX = f.magnitud >= 0 ? f.x : startX;
+        let puntaY = f.magnitud >= 0 ? f.y : startY;
+        let dirAng = f.magnitud >= 0 ? anguloFuerza : anguloFuerza + Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(puntaX, puntaY);
+        ctx.lineTo(puntaX - Math.cos(dirAng - 0.5) * 12, puntaY - Math.sin(dirAng - 0.5) * 12);
+        ctx.lineTo(puntaX - Math.cos(dirAng + 0.5) * 12, puntaY - Math.sin(dirAng + 0.5) * 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = 'bold 12px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${f.magnitud} kN`, startX - Math.cos(anguloFuerza) * 15, startY - Math.sin(anguloFuerza) * 15);
+        ctx.restore();
+    });
+}
+
+// --- NUEVA VERSIÓN de pintarFlechasReaccionCanvas con colores mejorados ---
+function pintarFlechasReaccionCanvas() {
+    let indiceApoyo = 1;
+    nodos.forEach((nodo) => {
+        if (!nodo.apoyo || !nodo.reaccion) return;
+
+        ctx.save();
+        // Componente horizontal (AZUL)
+        if (Math.abs(nodo.reaccion.x) > 0.05) {
+            ctx.strokeStyle = '#3498db';
+            ctx.fillStyle = '#3498db';
+            ctx.lineWidth = 3.5;
+            let dirX = nodo.reaccion.x > 0 ? 1 : -1;
+            let inicioX = nodo.x - dirX * 70;
+            ctx.beginPath();
+            ctx.moveTo(inicioX, nodo.y);
+            ctx.lineTo(nodo.x, nodo.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(nodo.x, nodo.y);
+            ctx.lineTo(nodo.x - dirX * 12, nodo.y - 6);
+            ctx.lineTo(nodo.x - dirX * 12, nodo.y + 6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.font = 'bold 12px Courier New';
+            ctx.textAlign = 'right';
+            if (dirX < 0) ctx.textAlign = 'left';
+            ctx.fillStyle = '#3498db';
+            ctx.fillText(`R${indiceApoyo}_x = ${nodo.reaccion.x.toFixed(1)} kN`, inicioX - dirX * 5, nodo.y - 12);
+        }
+
+        // Componente vertical (VERDE)
+        if (Math.abs(nodo.reaccion.y) > 0.05) {
+            ctx.strokeStyle = '#2ecc71';
+            ctx.fillStyle = '#2ecc71';
+            ctx.lineWidth = 3.5;
+            let dirY = nodo.reaccion.y > 0 ? 1 : -1;
+            let inicioY = nodo.y + dirY * 110;
+            ctx.beginPath();
+            ctx.moveTo(nodo.x, inicioY);
+            ctx.lineTo(nodo.x, nodo.y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(nodo.x, nodo.y);
+            ctx.lineTo(nodo.x - 6, nodo.y + dirY * 12);
+            ctx.lineTo(nodo.x + 6, nodo.y + dirY * 12);
+            ctx.closePath();
+            ctx.fill();
+            ctx.font = 'bold 12px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#2ecc71';
+            ctx.fillText(`R${indiceApoyo}_y = ${nodo.reaccion.y.toFixed(1)} kN`, nodo.x, inicioY + (dirY > 0 ? 15 : -10));
+        }
+
+        // Componente de momento (NARANJA) - solo si existe
+        if (Math.abs(nodo.reaccion.m) > 0.05) {
+            ctx.strokeStyle = '#e67e22';
+            ctx.fillStyle = '#e67e22';
+            ctx.lineWidth = 3;
+            let radio = 20;
+            ctx.beginPath();
+            ctx.arc(nodo.x, nodo.y, radio, 0, Math.PI * 0.75);
+            ctx.stroke();
+            ctx.font = 'bold 12px Courier New';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#e67e22';
+            ctx.fillText(`M = ${nodo.reaccion.m.toFixed(1)} kN·m`, nodo.x + 30, nodo.y - 20);
+        }
+        ctx.restore();
+        indiceApoyo++;
+    });
+}
+
+function pintarFuerzasCable() {
+    barras.forEach(barra => {
+        if (!barra.esCable) return;
+        let midX = (barra.n1.x + barra.n2.x) / 2;
+        let midY = (barra.n1.y + barra.n2.y) / 2;
+        ctx.save();
+        ctx.font = 'bold 12px Courier New';
+        ctx.textAlign = 'center';
+        if (barra.activoCable === false) {
+            ctx.fillStyle = '#95a5a6';
+            ctx.fillText('Cable flojo (0 kN)', midX, midY - 10);
+        } else {
+            ctx.fillStyle = '#d35400';
+            ctx.fillText(`T = ${(barra.fuerzaAxial || 0).toFixed(2)} kN`, midX, midY - 10);
+        }
+        ctx.restore();
+    });
+}
+
+// --- DIBUJAR ENTORNO PARA REPORTE (sin grilla) ---
+function dibujarEntornoReporte(mostrarReacciones = false) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    barras.forEach(barra => {
+        ctx.save();
+        if (barra.esCable) {
+            let inactivo = barra.activoCable === false;
+            ctx.setLineDash([10, 6]);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = inactivo ? '#bdc3c7' : '#d35400';
+        } else {
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = '#2c3e50';
+        }
+        ctx.beginPath();
+        ctx.moveTo(barra.n1.x, barra.n1.y);
+        ctx.lineTo(barra.n2.x, barra.n2.y);
+        ctx.stroke();
+        ctx.restore();
+    });
+
+    nodos.forEach(nodo => {
+        if (nodo.apoyo === 'fijo') dibujarApoyoFijo(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+        else if (nodo.apoyo === 'movil') dibujarApoyoMovil(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+        else if (nodo.apoyo === 'empotrado') dibujarApoyoEmpotrado(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+    });
+
+    nodos.forEach(nodo => {
+        ctx.beginPath();
+        ctx.arc(nodo.x, nodo.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#e74c3c';
+        ctx.strokeStyle = '#c0392b';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    });
+
+    dibujarRotulas();
+
+    separadores.forEach(sep => {
+        const perteneceATramo = barras.some(b => (b._origen || b) === sep.barra);
+        if (!perteneceATramo) return;
+        ctx.beginPath();
+        ctx.arc(sep.x, sep.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#8e44ad';
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+    });
+
+    dibujarFuerzas();
+
+    // NO se dibuja la grilla ni cotas en el reporte para que la imagen sea limpia
+
+    if (mostrarReacciones) {
+        pintarFlechasReaccionCanvas();
+        pintarFuerzasCable();
+    }
+}
+
+// --- OBTENER IMAGEN RECORTADA (con márgenes ampliados) ---
+function obtenerImagenRecortada(mostrarReacciones) {
+    dibujarEntornoReporte(mostrarReacciones);
+
+    if (nodos.length === 0) return canvas.toDataURL("image/png");
+
+    let minX = canvas.width, maxX = 0, minY = canvas.height, maxY = 0;
+    nodos.forEach(n => {
+        if (n.x < minX) minX = n.x;
+        if (n.x > maxX) maxX = n.x;
+        if (n.y < minY) minY = n.y;
+        if (n.y > maxY) maxY = n.y;
+    });
+
+    // Márgenes más amplios para no cortar flechas ni textos
+    let padTop = 160;
+    let padBottom = mostrarReacciones ? 250 : 180;
+    let padLeft = 300;
+    let padRight = 300;
+
+    let deseadoX = minX - padLeft;
+    let deseadoY = minY - padTop;
+    let deseadoW = (maxX - minX) + padLeft + padRight;
+    let deseadoH = (maxY - minY) + padTop + padBottom;
+
+    let cropX = Math.max(0, deseadoX);
+    let cropY = Math.max(0, deseadoY);
+    let cropRight = Math.min(canvas.width, deseadoX + deseadoW);
+    let cropBottom = Math.min(canvas.height, deseadoY + deseadoH);
+    let cropW = Math.max(0, cropRight - cropX);
+    let cropH = Math.max(0, cropBottom - cropY);
+
+    let destX = cropX - deseadoX;
+    let destY = cropY - deseadoY;
+
+    let tempCanvas = document.createElement('canvas');
+    tempCanvas.width = deseadoW;
+    tempCanvas.height = deseadoH;
+    let tCtx = tempCanvas.getContext('2d');
+
+    tCtx.fillStyle = '#ffffff';
+    tCtx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+    tCtx.drawImage(canvas, cropX, cropY, cropW, cropH, destX, destY, cropW, cropH);
+
+    return tempCanvas.toDataURL("image/png");
+}
+
+// --- DIBUJAR PRINCIPAL (con grilla 0.5 y 1 m) ---
+function dibujar() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Grilla intermedia (0.5 m) - gris claro
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#ecf0f1';
+    for (let x = MARGIN; x <= canvas.width; x += GRID_SIZE / 2) {
+        ctx.beginPath();
+        ctx.moveTo(x, MARGIN);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+    }
+    for (let y = MARGIN; y <= canvas.height; y += GRID_SIZE / 2) {
+        ctx.beginPath();
+        ctx.moveTo(MARGIN, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+    }
+
+    // Grilla principal (1 m) - gris oscuro
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#bdc3c7';
+    for (let x = MARGIN; x <= canvas.width; x += GRID_SIZE) {
+        ctx.beginPath();
+        ctx.moveTo(x, MARGIN);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+    }
+    for (let y = MARGIN; y <= canvas.height; y += GRID_SIZE) {
+        ctx.beginPath();
+        ctx.moveTo(MARGIN, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+    }
+
+    // Resto del dibujo (barras, nodos, apoyos, fuerzas, etc.)
+    barras.forEach(barra => {
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === barra);
+        ctx.save();
+        if (barra.esCable) {
+            let inactivo = barra.activoCable === false;
+            ctx.setLineDash([10, 6]);
+            ctx.lineWidth = esSeleccionada ? 5 : 3;
+            ctx.strokeStyle = esSeleccionada ? '#f39c12' : (inactivo ? '#bdc3c7' : '#d35400');
+        } else {
+            ctx.lineWidth = esSeleccionada ? 8 : 5;
+            ctx.strokeStyle = esSeleccionada ? '#f39c12' : '#2c3e50';
+        }
+        ctx.beginPath();
+        ctx.moveTo(barra.n1.x, barra.n1.y);
+        ctx.lineTo(barra.n2.x, barra.n2.y);
+        ctx.stroke();
+        ctx.restore();
+    });
+
+    nodos.forEach(nodo => {
+        if (nodo.apoyo === 'fijo') dibujarApoyoFijo(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+        else if (nodo.apoyo === 'movil') dibujarApoyoMovil(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+        else if (nodo.apoyo === 'empotrado') dibujarApoyoEmpotrado(nodo.x, nodo.y, nodo.anguloApoyo || 0);
+    });
+
+    nodos.forEach(nodo => {
+        let esSeleccionado = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === nodo);
+        ctx.beginPath();
+        if (nodo === nodoSeleccionado || esSeleccionado) {
+            ctx.arc(nodo.x, nodo.y, 9, 0, Math.PI * 2);
+            ctx.fillStyle = '#f1c40f';
+            ctx.strokeStyle = '#d35400';
+        } else {
+            ctx.arc(nodo.x, nodo.y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = '#e74c3c';
+            ctx.strokeStyle = '#c0392b';
+        }
+        ctx.fill();
+        ctx.lineWidth = esSeleccionado ? 3 : 2;
+        ctx.stroke();
+    });
+
+    dibujarRotulas();
+
+    separadores.forEach(sep => {
+        let esSeleccionado = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === sep);
+        ctx.beginPath();
+        ctx.arc(sep.x, sep.y, esSeleccionado ? 9 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = esSeleccionado ? '#f1c40f' : '#ffffff';
+        ctx.strokeStyle = esSeleccionado ? '#d35400' : '#8e44ad';
+        ctx.lineWidth = esSeleccionado ? 3 : 2;
+        ctx.fill();
+        ctx.stroke();
+    });
+
+    if (puntoInicioDistribuida) {
+        ctx.beginPath();
+        ctx.arc(puntoInicioDistribuida.x, puntoInicioDistribuida.y, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#8e44ad';
+        ctx.fill();
+    }
+
+    dibujarFuerzas();
+
+    ctx.fillStyle = '#f2f4f4';
+    ctx.fillRect(0, 0, canvas.width, MARGIN);
+    ctx.fillRect(0, 0, MARGIN, canvas.height);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#bdc3c7';
+    ctx.beginPath();
+    ctx.moveTo(MARGIN, 0);
+    ctx.lineTo(MARGIN, canvas.height);
+    ctx.moveTo(0, MARGIN);
+    ctx.lineTo(canvas.width, MARGIN);
+    ctx.stroke();
+
+    // Numeración en los ejes: solo cada 1 m (GRID_SIZE)
+    ctx.fillStyle = '#7f8c8d';
+    ctx.font = '11px sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    let metroX = 0;
+    for (let x = MARGIN; x <= canvas.width; x += GRID_SIZE) {
+        ctx.fillText(metroX + 'm', x, MARGIN / 2);
+        metroX++;
+    }
+    ctx.textAlign = 'right';
+    let metroY = 0;
+    for (let y = MARGIN; y <= canvas.height; y += GRID_SIZE) {
+        ctx.fillText(metroY + 'm', MARGIN - 8, y);
+        metroY++;
+    }
+}
+
+// ================================================================
+//  CÁLCULO ESTRUCTURAL (modificado para incluir diagramas en el reporte)
+// ================================================================
+
+let numGDL = 0;
+let ultimoCalculo = null; // { u, datosDiagramas } del último cálculo
+
+function inicializarCalculo() {
+    numGDL = 0;
+    nodos.forEach(nodo => {
+        nodo.gdl = { x: numGDL++, y: numGDL++, giro: numGDL++ };
+    });
+}
+
+function conectarNodosAislados() {
+    let cambios = true;
+    let iter = 0;
+    const MAX_ITER = 20;
+    while (cambios && iter < MAX_ITER) {
+        cambios = false;
+        iter++;
+        let nodosAislados = nodos.filter(n => !barras.some(b => b.n1 === n || b.n2 === n));
+        for (let nodo of nodosAislados) {
+            let pt = obtenerPuntoEnBarra(nodo.x, nodo.y);
+            if (pt && pt.t > 0.02 && pt.t < 0.98) {
+                dividirBarraEnPunto(pt.barra, pt.x, pt.y, nodo);
+                cambios = true;
+                break;
+            }
+        }
+    }
+    return iter < MAX_ITER;
+}
+
+// --- Cargas de una barra en coordenadas locales ---
+// Convierte las cargas guardadas en la interfaz (magnitud y ángulo respecto
+// a la normal a la barra; q positiva en esa misma dirección normal) al
+// formato local que usan las funciones de math.js.
+function cargasLocalesBarra(barra) {
+    const cargas = [];
+    const dx = barra.n2.x - barra.n1.x;
+    const dy = barra.n2.y - barra.n1.y;
+    const L2 = dx * dx + dy * dy;
+
+    fuerzasPuntuales.filter(fp => fp.barra === barra).forEach(fp => {
+        const t = L2 === 0 ? 0 : ((fp.x - barra.n1.x) * dx + (fp.y - barra.n1.y) * dy) / L2;
+        const rad = fp.angulo * Math.PI / 180;
+        cargas.push({
+            tipo: 'puntual',
+            t: Math.max(0, Math.min(1, t)),
+            px: -fp.magnitud * Math.sin(rad),
+            py: -fp.magnitud * Math.cos(rad)
+        });
+    });
+
+    fuerzasDistribuidas.filter(fd => fd.barra === barra).forEach(fd => {
+        let t1 = fd.p1.t, t2 = fd.p2.t, q1 = fd.q1, q2 = fd.q2;
+        if (t2 < t1) { [t1, t2] = [t2, t1]; [q1, q2] = [q2, q1]; }
+        cargas.push({ tipo: 'distribuida', t1, t2, q1, q2 });
+    });
+    return cargas;
+}
+
+// Geometría física de una barra: longitud en metros y cosenos directores.
+// Ojo: en el lienzo la Y crece hacia abajo; en el cálculo, hacia arriba.
+function geometriaBarra(barra) {
+    const dx = (barra.n2.x - barra.n1.x) / GRID_SIZE;
+    const dy = -(barra.n2.y - barra.n1.y) / GRID_SIZE;
+    const L = Math.sqrt(dx * dx + dy * dy);
+    return { dx, dy, L, c: L === 0 ? 1 : dx / L, s: L === 0 ? 0 : dy / L };
+}
+
+// --- Datos de diagramas N, V, M ---
+// Las fuerzas de extremo son q = k·u - F_eq, donde F_eq es el vector de
+// cargas nodales equivalentes de las cargas aplicadas sobre la barra.
+// Después se integran esas cargas a lo largo de la barra (math.js).
+function calcularDatosDiagramas(u) {
+    if (!u || u.length === 0) return null;
+    const E = 2e7, A = 0.05, I = 0.0001;
+    const datosBarras = [];
+
+    barras.forEach((barra, indice) => {
+        const { L, c, s } = geometriaBarra(barra);
+        if (L === 0) return;
+
+        const uGlobal = [
+            u[barra.n1.gdl.x] || 0, u[barra.n1.gdl.y] || 0, u[barra.n1.gdl.giro] || 0,
+            u[barra.n2.gdl.x] || 0, u[barra.n2.gdl.y] || 0, u[barra.n2.gdl.giro] || 0
+        ];
+        const uLocal = multiplicarMatrizVector(matrizTransformacion2D(c, s), uGlobal);
+
+        const esCableInactivo = barra.esCable && barra.activoCable === false;
+        const kLocal = barra.esCable
+            ? matrizRigidezCable2D(E, A, L)
+            : matrizRigidezPorticoConLiberaciones(E, A, I, L, !!barra.rotulaN1, !!barra.rotulaN2);
+
+        const cargas = esCableInactivo ? [] : cargasLocalesBarra(barra);
+        const fEq = esCableInactivo
+            ? [0, 0, 0, 0, 0, 0]
+            : condensarCargasEquivalentes(
+                vectorCargasEquivalentesLocales(L, cargas),
+                E, A, I, L, !!barra.rotulaN1, !!barra.rotulaN2);
+
+        const ku = multiplicarMatrizVector(kLocal, uLocal);
+        const q = esCableInactivo ? [0, 0, 0, 0, 0, 0] : ku.map((v, i) => v - fEq[i]);
+
+        datosBarras.push({
+            indice,
+            longitud: L,
+            puntos: puntosDiagramaBarra(q, L, cargas),
+            extremos: {
+                N1: -q[0], V1: q[1], M1: -q[2],
+                N2: q[3], V2: -q[4], M2: q[5]
+            }
+        });
+    });
+    return datosBarras;
+}
+
+function calcularEstructura() {
+    if (nodos.length < 2 || barras.length < 1) {
+        alert("Dibuja al menos una barra con dos nodos para calcular.");
+        return;
+    }
+
+    // Un cable solo trabaja a axil: una carga transversal sobre él no tiene
+    // sentido en este modelo lineal. Mejor avisar que dar un resultado falso.
+    const cargaSobreCable =
+        fuerzasPuntuales.some(fp => fp.barra.esCable) ||
+        fuerzasDistribuidas.some(fd => fd.barra.esCable);
+    if (cargaSobreCable) {
+        alert("Hay una carga aplicada sobre un cable. Un cable solo trabaja a tracción axial, así que en este modelo no puede recibir cargas transversales. Coloca la carga sobre una barra o divide el cable con un nodo intermedio.");
+        return;
+    }
+
+    conectarNodosAislados();
+    let nodosAislados = nodos.filter(n => !barras.some(b => b.n1 === n || b.n2 === n));
+    if (nodosAislados.length > 0) {
+        alert(`Hay ${nodosAislados.length} nodo(s) sin conectar. Conecta todos los nodos a la estructura antes de calcular.`);
+        return;
+    }
+
+    inicializarCalculo();
+    const E = 2e7, A = 0.05, I = 0.0001;
+    let F = new Array(numGDL).fill(0);
+
+    barras.forEach(barra => { if (barra.esCable) barra.activoCable = true; });
+
+    function ensamblarK() {
+        let K = matrizCeros(numGDL, numGDL);
+        barras.forEach(barra => {
+            if (barra.esCable && barra.activoCable === false) return;
+            const { L, c, s } = geometriaBarra(barra);
+            if (L === 0) return;
+            let k_local = barra.esCable
+                ? matrizRigidezCable2D(E, A, L)
+                : matrizRigidezPorticoConLiberaciones(E, A, I, L, !!barra.rotulaN1, !!barra.rotulaN2);
+            let k_global = transformarRigidezAGlobal(k_local, matrizTransformacion2D(c, s));
+            let indices = [
+                barra.n1.gdl.x, barra.n1.gdl.y, barra.n1.gdl.giro,
+                barra.n2.gdl.x, barra.n2.gdl.y, barra.n2.gdl.giro
+            ];
+            for (let i = 0; i < 6; i++)
+                for (let j = 0; j < 6; j++)
+                    K[indices[i]][indices[j]] += k_global[i][j];
+        });
+        return K;
+    }
+
+    // --- Vector global de cargas: equivalentes exactas de cada barra ---
+    barras.forEach(barra => {
+        const { L, c, s } = geometriaBarra(barra);
+        if (L === 0) return;
+        const cargas = cargasLocalesBarra(barra);
+        if (cargas.length === 0) return;
+        const fEqLocal = condensarCargasEquivalentes(
+            vectorCargasEquivalentesLocales(L, cargas),
+            E, A, I, L, !!barra.rotulaN1, !!barra.rotulaN2);
+        // Local -> global: F_global = Tᵀ · F_local.
+        const T = matrizTransformacion2D(c, s);
+        const fEqGlobal = multiplicarMatrizVector(transponerMatriz(T), fEqLocal);
+        const indices = [
+            barra.n1.gdl.x, barra.n1.gdl.y, barra.n1.gdl.giro,
+            barra.n2.gdl.x, barra.n2.gdl.y, barra.n2.gdl.giro
+        ];
+        indices.forEach((gdl, i) => { F[gdl] += fEqGlobal[i]; });
+    });
+
+    // --- Apoyos ---
+    // Fijo y empotrado restringen GDL. El móvil restringe el desplazamiento
+    // en la dirección normal al plano de apoyo: si es horizontal o vertical
+    // es un GDL directo; si está inclinado es una ligadura lineal que se
+    // impone con multiplicadores de Lagrange (sin penalizaciones enormes).
+    let gdlRestringidos = new Set();
+    let ligaduras = []; // { gdlX, gdlY, nx, ny } con nx·ux + ny·uy = 0
+
+    nodos.forEach(nodo => {
+        if (nodo.apoyo === 'fijo') {
+            gdlRestringidos.add(nodo.gdl.x);
+            gdlRestringidos.add(nodo.gdl.y);
+        } else if (nodo.apoyo === 'empotrado') {
+            gdlRestringidos.add(nodo.gdl.x);
+            gdlRestringidos.add(nodo.gdl.y);
+            gdlRestringidos.add(nodo.gdl.giro);
+        } else if (nodo.apoyo === 'movil') {
+            const angDeg = ((nodo.anguloApoyo || 0) % 360 + 360) % 360;
+            if (Math.abs(angDeg - 0) < 1 || Math.abs(angDeg - 180) < 1) {
+                gdlRestringidos.add(nodo.gdl.y);
+            } else if (Math.abs(angDeg - 90) < 1 || Math.abs(angDeg - 270) < 1) {
+                gdlRestringidos.add(nodo.gdl.x);
+            } else {
+                // Normal física al plano de apoyo. El apoyo se dibuja girado
+                // en sentido horario en el lienzo; su normal, que parte
+                // vertical hacia arriba, gira igual en coordenadas físicas.
+                const rad = angDeg * Math.PI / 180;
+                ligaduras.push({
+                    gdlX: nodo.gdl.x, gdlY: nodo.gdl.y,
+                    nx: Math.sin(rad), ny: Math.cos(rad)
+                });
+            }
+        }
+    });
+
+    // Resuelve K·u = F con apoyos y ligaduras. Los GDL sin rigidez alguna
+    // (el giro de un nudo solo unido por cables o por extremos articulados)
+    // se fijan automáticamente si no reciben carga: no son un mecanismo.
+    function resolver(K, F) {
+        const n = numGDL, m = ligaduras.length;
+        const restringidos = new Set(gdlRestringidos);
+        for (let i = 0; i < n; i++) {
+            let filaNula = true;
+            for (let j = 0; j < n; j++) if (Math.abs(K[i][j]) > 1e-9) { filaNula = false; break; }
+            if (filaNula && !restringidos.has(i)) {
+                const conLigadura = ligaduras.some(l => l.gdlX === i || l.gdlY === i);
+                if (Math.abs(F[i]) > 1e-9 && !conLigadura) return null; // carga sin rigidez que la resista
+                if (!conLigadura) restringidos.add(i);
+            }
+        }
+        const tam = n + m;
+        let Aum = matrizCeros(tam, tam).map(fila => Array.from(fila));
+        let Baum = new Array(tam).fill(0);
+        for (let i = 0; i < n; i++) {
+            for (let j = 0; j < n; j++) Aum[i][j] = K[i][j];
+            Baum[i] = F[i];
+        }
+        ligaduras.forEach((lig, k) => {
+            Aum[lig.gdlX][n + k] = lig.nx;
+            Aum[lig.gdlY][n + k] = lig.ny;
+            Aum[n + k][lig.gdlX] = lig.nx;
+            Aum[n + k][lig.gdlY] = lig.ny;
+        });
+        restringidos.forEach(gdl => {
+            for (let j = 0; j < tam; j++) Aum[gdl][j] = 0;
+            Aum[gdl][gdl] = 1;
+            Baum[gdl] = 0;
+        });
+        const sol = resolverSistema(Aum, Baum);
+        if (!sol) return null;
+        return sol.slice(0, n);
+    }
+
+    // --- Cables: conjunto activo ---
+    // Un cable a compresión se desactiva (queda flojo); uno flojo que
+    // tendería a alargarse se reactiva. Se cambia un cable por iteración,
+    // el de mayor violación, para evitar oscilaciones.
+    let K, u;
+    const MAX_ITER = 60;
+    let estable = false;
+    for (let iter = 0; iter < MAX_ITER && !estable; iter++) {
+        K = ensamblarK();
+        u = resolver(K, F);
+        if (!u) {
+            alert("Estructura inestable. Revisa apoyos, rótulas y cables: puede ser un mecanismo.");
+            return;
+        }
+        let peor = null;
+        barras.forEach(barra => {
+            if (!barra.esCable) return;
+            const { L, c, s } = geometriaBarra(barra);
+            if (L === 0) return;
+            const elongacion = c * (u[barra.n2.gdl.x] - u[barra.n1.gdl.x]) +
+                               s * (u[barra.n2.gdl.y] - u[barra.n1.gdl.y]);
+            const N = (E * A / L) * elongacion;
+            barra.fuerzaAxial = barra.activoCable === false ? 0 : N;
+            const violacion = barra.activoCable === false ? N : -N;
+            if (violacion > 1e-6 && (!peor || violacion > peor.violacion)) {
+                peor = { barra, violacion };
+            }
+        });
+        if (!peor) {
+            estable = true;
+        } else {
+            peor.barra.activoCable = peor.barra.activoCable === false;
+        }
+    }
+    if (!estable) {
+        alert("No se pudo estabilizar el sistema de cables.");
+        return;
+    }
+
+    // --- Reacciones: R = K·u - F (sin redondeos a enteros) ---
+    nodos.forEach(nodo => {
+        const reaccion = {};
+        [['x', nodo.gdl.x], ['y', nodo.gdl.y], ['m', nodo.gdl.giro]].forEach(([clave, gdl]) => {
+            let suma = 0;
+            for (let j = 0; j < numGDL; j++) suma += K[gdl][j] * u[j];
+            let valor = suma - F[gdl];
+            if (Math.abs(valor) < 1e-9) valor = 0;
+            reaccion[clave] = valor;
+        });
+        nodo.reaccion = reaccion;
+    });
+
+    // --- Generar reporte con diagramas ---
+    const imgEnunciado = obtenerImagenRecortada(false);
+    const imgResultados = obtenerImagenRecortada(true);
+    const datosDiagramas = calcularDatosDiagramas(u);
+    ultimoCalculo = { u, datosDiagramas };
+    generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas);
+    dibujar();
+}
+
+// --- ALGORITMO DE DESPIECE POR SEPARADORES ---
+// Cada separador corta visualmente su barra en dos tramos para el informe.
+// Una barra puede tener varios separadores: se generan todos los tramos.
+function obtenerSubestructuras() {
+    let barrasVista = [];
+    barras.forEach(barra => {
+        const cortes = separadores
+            .filter(sep => sep.barra === barra)
+            .map(sep => sep.t)
+            .sort((a, b) => a - b);
+        const limites = [0, ...cortes, 1];
+        for (let i = 0; i < limites.length - 1; i++) {
+            const tMin = limites[i], tMax = limites[i + 1];
+            const puntoEn = (t) => ({
+                x: barra.n1.x + t * (barra.n2.x - barra.n1.x),
+                y: barra.n1.y + t * (barra.n2.y - barra.n1.y)
+            });
+            barrasVista.push({
+                esCable: barra.esCable,
+                activoCable: barra.activoCable,
+                fuerzaAxial: barra.fuerzaAxial,
+                rotulaN1: tMin === 0 && !!barra.rotulaN1,
+                rotulaN2: tMax === 1 && !!barra.rotulaN2,
+                _origen: barra,
+                _tMin: tMin,
+                _tMax: tMax,
+                n1: tMin === 0 ? barra.n1 : { ...puntoEn(tMin), apoyo: null, esCorteVirtual: true },
+                n2: tMax === 1 ? barra.n2 : { ...puntoEn(tMax), apoyo: null, esCorteVirtual: true }
+            });
+        }
+    });
+
+    let barrasVisitadas = new Set();
+    let subestructuras = [];
+    barrasVista.forEach(barraInicial => {
+        if (barrasVisitadas.has(barraInicial)) return;
+        let barrasSub = [];
+        let nodosSub = new Set();
+        let cola = [barraInicial];
+        while (cola.length > 0) {
+            let b = cola.shift();
+            if (barrasVisitadas.has(b)) continue;
+            barrasVisitadas.add(b);
+            barrasSub.push(b);
+            nodosSub.add(b.n1);
+            nodosSub.add(b.n2);
+            [b.n1, b.n2].forEach(nodo => {
+                if (nodo.esCorteVirtual) return;
+                barrasVista.forEach(otra => {
+                    if (!barrasVisitadas.has(otra) && (otra.n1 === nodo || otra.n2 === nodo)) {
+                        cola.push(otra);
+                    }
+                });
+            });
+        }
+        subestructuras.push({ barras: barrasSub, nodos: Array.from(nodosSub) });
+    });
+    return subestructuras;
+}
+
+// Cargas que caen en un tramo del despiece. Las puntuales se localizan por
+// su posición real sobre la barra original y una distribuida que cruza el
+// corte se recorta interpolando q en el punto de corte.
+function cargasParaTramo(sub, puntualesGlobales, distribuidasGlobales) {
+    const puntuales = [];
+    const distribuidas = [];
+    sub.barras.forEach(bv => {
+        const original = bv._origen;
+        const dx = original.n2.x - original.n1.x;
+        const dy = original.n2.y - original.n1.y;
+        const L2 = dx * dx + dy * dy;
+
+        puntualesGlobales.filter(f => f.barra === original).forEach(f => {
+            const t = L2 === 0 ? 0 : ((f.x - original.n1.x) * dx + (f.y - original.n1.y) * dy) / L2;
+            if (t >= bv._tMin - 1e-9 && t <= bv._tMax + 1e-9) {
+                puntuales.push({ ...f, barra: bv, t });
+            }
+        });
+
+        distribuidasGlobales.filter(f => f.barra === original).forEach(f => {
+            const a = Math.min(f.p1.t, f.p2.t);
+            const b = Math.max(f.p1.t, f.p2.t);
+            const desde = Math.max(a, bv._tMin);
+            const hasta = Math.min(b, bv._tMax);
+            if (hasta - desde < 1e-9) return;
+            const qEn = (t) => f.q1 + (f.q2 - f.q1) * ((t - a) / Math.max(b - a, 1e-12));
+            const puntoEn = (t) => ({
+                x: original.n1.x + t * dx,
+                y: original.n1.y + t * dy,
+                t
+            });
+            distribuidas.push({
+                barra: bv,
+                p1: puntoEn(desde),
+                p2: puntoEn(hasta),
+                q1: qEn(desde),
+                q2: qEn(hasta)
+            });
+        });
+    });
+    return { puntuales, distribuidas };
+}
+
+// ================================================================
+//  Bloque de cálculo del informe
+//  - Si es una viga horizontal con dos apoyos, muestra el paso a paso
+//    clásico de equilibrio (ΣM, ΣFy, ΣFx).
+//  - En cualquier otro caso (pórtico, voladizo, varios apoyos, tramo de
+//    un despiece) no inventa ecuaciones de viga: da las reacciones del
+//    cálculo matricial y comprueba el equilibrio global.
+//  Convenio: momentos positivos en sentido antihorario.
+// ================================================================
+
+function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, tituloCtx, esTramo = false) {
+    if (nodosCtx.length === 0) return "";
+
+    const apoyos = nodosCtx.filter(n => n.apoyo).sort((a, b) => a.x - b.x);
+    const mismaHorizontal = nodosCtx.every(n => Math.abs(n.y - nodosCtx[0].y) < 1);
+    const esVigaSimple = !esTramo && mismaHorizontal && apoyos.length === 2 &&
+        !apoyos.some(n => n.apoyo === 'empotrado') &&
+        Math.abs(apoyos[1].x - apoyos[0].x) > 1;
+
+    const ref = esVigaSimple ? apoyos[0]
+        : (apoyos[0] || nodosCtx.reduce((p, c) => (c.x < p.x ? c : p)));
+    const relX = (x) => (x - ref.x) / GRID_SIZE;
+    const relY = (y) => -(y - ref.y) / GRID_SIZE;
+    const fmt = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2);
+
+    // --- Sumas de cargas aplicadas (físicas, Y hacia arriba) ---
+    let sumaFx = 0, sumaFy = 0, sumaM = 0;
+    let descomposicionHTML = "";
+    let textoCargas = `<p><strong>⚡ Cargas aplicadas</strong></p><ul style="list-style: none; padding-left: 0;">`;
+    if (puntualesCtx.length === 0 && distribuidasCtx.length === 0) {
+        textoCargas += `<li>No hay cargas aplicadas.</li>`;
+    }
+
+    puntualesCtx.forEach((fp, idx) => {
+        const anguloBarra = Math.atan2(fp.barra.n2.y - fp.barra.n1.y, fp.barra.n2.x - fp.barra.n1.x);
+        const anguloFuerza = anguloBarra + Math.PI / 2 + fp.angulo * Math.PI / 180;
+        let Fx = fp.magnitud * Math.cos(anguloFuerza);
+        let Fy = -fp.magnitud * Math.sin(anguloFuerza);
+        if (Math.abs(Fx) < 1e-9) Fx = 0;
+        if (Math.abs(Fy) < 1e-9) Fy = 0;
+        sumaFx += Fx;
+        sumaFy += Fy;
+        sumaM += relX(fp.x) * Fy - relY(fp.y) * Fx;
+        textoCargas += `<li>▪️ Carga puntual ${idx + 1}: <strong>${fp.magnitud} kN</strong> en (${fmt(relX(fp.x))}, ${fmt(relY(fp.y))}) m respecto al punto de referencia, con ángulo ${fp.angulo}° respecto a la normal a la barra</li>`;
+        if (Math.abs(Fx) > 1e-9 && Math.abs(Fy) > 1e-9) {
+            descomposicionHTML += `
+                <div style="margin-bottom: 12px; padding: 12px; border-left: 4px solid #3498db; background: #ebf5fb; border-radius: 4px;">
+                    <strong>📌 Descomposición de la fuerza ${idx + 1} (${fp.magnitud} kN):</strong>
+                    <br> &bull; F<sub>x</sub> = <strong>${fmt(Fx)} kN</strong> &nbsp; &bull; F<sub>y</sub> = <strong>${fmt(Fy)} kN</strong>
+                </div>`;
+        }
+    });
+
+    distribuidasCtx.forEach((fd, idx) => {
+        const anguloBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
+        const anguloFuerza = anguloBarra + Math.PI / 2;
+        const longitudCarga = Math.sqrt((fd.p2.x - fd.p1.x) ** 2 + (fd.p2.y - fd.p1.y) ** 2) / GRID_SIZE;
+        if (longitudCarga <= 0) return;
+        const resultante = (fd.q1 + fd.q2) / 2 * longitudCarga;
+        const sumaQ = fd.q1 + fd.q2;
+        const fraccion = sumaQ !== 0 ? (fd.q1 + 2 * fd.q2) / (3 * sumaQ) : 0.5;
+        const xC = fd.p1.x + fraccion * (fd.p2.x - fd.p1.x);
+        const yC = fd.p1.y + fraccion * (fd.p2.y - fd.p1.y);
+        let Fx = resultante * Math.cos(anguloFuerza);
+        let Fy = -resultante * Math.sin(anguloFuerza);
+        if (Math.abs(Fx) < 1e-9) Fx = 0;
+        if (Math.abs(Fy) < 1e-9) Fy = 0;
+        sumaFx += Fx;
+        sumaFy += Fy;
+        sumaM += relX(xC) * Fy - relY(yC) * Fx;
+        textoCargas += `<li>▪️ Carga distribuida ${idx + 1}: <strong>q = ${fd.q1} a ${fd.q2} kN/m</strong> entre (${fmt(relX(fd.p1.x))}, ${fmt(relY(fd.p1.y))}) y (${fmt(relX(fd.p2.x))}, ${fmt(relY(fd.p2.y))}) m</li>`;
+        descomposicionHTML += `
+            <div style="margin-bottom: 12px; padding: 12px; border-left: 4px solid #16a085; background: #e8f8f5; border-radius: 4px;">
+                <strong>📌 Resultante de la carga distribuida ${idx + 1}:</strong>
+                R = (${fd.q1} + ${fd.q2})/2 · ${fmt(longitudCarga)} = <strong>${fmt(resultante)} kN</strong>,
+                aplicada en el centroide del área de carga, a ${fmt(fraccion * longitudCarga)} m del inicio del tramo cargado.
+            </div>`;
+    });
+    textoCargas += `</ul>`;
+
+    // --- Reacciones y equilibrio global ---
+    let sumaRx = 0, sumaRy = 0, sumaMr = 0;
+    apoyos.forEach(n => {
+        if (!n.reaccion) return;
+        sumaRx += n.reaccion.x;
+        sumaRy += n.reaccion.y;
+        sumaMr += relX(n.x) * n.reaccion.y - relY(n.y) * n.reaccion.x + n.reaccion.m;
+    });
+    const verifFx = sumaRx + sumaFx;
+    const verifFy = sumaRy + sumaFy;
+    const verifM = sumaMr + sumaM;
+    const equilibrioOk = Math.abs(verifFx) < 1e-6 && Math.abs(verifFy) < 1e-6 && Math.abs(verifM) < 1e-6;
+
+    const nombreApoyo = { fijo: 'fijo (articulación)', movil: 'móvil', empotrado: 'empotrado' };
+    let textoIntro;
+    if (esVigaSimple) {
+        const L = Math.abs(apoyos[1].x - apoyos[0].x) / GRID_SIZE;
+        textoIntro = `
+            <div style="margin-bottom: 20px;">
+                <p><strong>📐 Datos de la estructura</strong></p>
+                <ul style="list-style: none; padding-left: 0;">
+                    <li>▪️ Luz entre apoyos: <strong>${fmt(L)} m</strong></li>
+                    <li>▪️ Apoyo izquierdo A: <strong>${nombreApoyo[apoyos[0].apoyo]}</strong></li>
+                    <li>▪️ Apoyo derecho B: <strong>${nombreApoyo[apoyos[1].apoyo]}</strong></li>
+                </ul>
+            </div>`;
+    } else {
+        const lista = apoyos.length
+            ? apoyos.map((n, i) => `<li>▪️ Apoyo ${i + 1}: <strong>${nombreApoyo[n.apoyo] || n.apoyo}</strong> en (${fmt(relX(n.x))}, ${fmt(relY(n.y))}) m</li>`).join('')
+            : '<li>▪️ Sin apoyos en este tramo (los esfuerzos en los cortes lo equilibran).</li>';
+        textoIntro = `
+            <div style="margin-bottom: 20px;">
+                <p><strong>📐 Datos de la estructura</strong></p>
+                <ul style="list-style: none; padding-left: 0;">${lista}</ul>
+            </div>`;
+    }
+
+    let ecuacionesHTML = "";
+    if (esVigaSimple) {
+        const [A, B] = apoyos;
+        const L = (B.x - A.x) / GRID_SIZE;
+        const ambosFijos = A.apoyo === 'fijo' && B.apoyo === 'fijo';
+        ecuacionesHTML = `
+            <div class="paso-texto">
+                <strong>📌 Paso 1: Sumatoria de momentos respecto al apoyo izquierdo (A)</strong><br>
+                ΣM<sub>A</sub> = 0 &nbsp;&rarr;&nbsp; R<sub>y,B</sub> · ${fmt(L)} + (${fmt(sumaM)}) = 0
+            </div>
+            <div class="ecuacion-bloque">
+                <span class="resaltado-amarillo">R<sub>y,B</sub> = ${fmt(B.reaccion.y)} kN</span>
+            </div>
+            <div class="paso-texto">
+                <strong>📌 Paso 2: Sumatoria de fuerzas verticales</strong><br>
+                ΣF<sub>y</sub> = 0 &nbsp;&rarr;&nbsp; R<sub>y,A</sub> + ${fmt(B.reaccion.y)} + (${fmt(sumaFy)}) = 0
+            </div>
+            <div class="ecuacion-bloque">
+                <span class="resaltado-amarillo">R<sub>y,A</sub> = ${fmt(A.reaccion.y)} kN</span>
+            </div>
+            <div class="paso-texto">
+                <strong>📌 Paso 3: Sumatoria de fuerzas horizontales</strong><br>
+                ΣF<sub>x</sub> = 0 &nbsp;&rarr;&nbsp; R<sub>x,A</sub> + R<sub>x,B</sub> + (${fmt(sumaFx)}) = 0
+                ${ambosFijos ? '<br>Con dos apoyos fijos, el equilibrio solo da la suma de ambas reacciones horizontales; el reparto entre A y B sale del cálculo matricial.' : ''}
+            </div>
+            <div class="ecuacion-bloque">
+                <span class="resaltado-amarillo">R<sub>x,A</sub> = ${fmt(A.reaccion.x)} kN</span>
+                <span class="resaltado-amarillo" style="margin-left:20px;">R<sub>x,B</sub> = ${fmt(B.reaccion.x)} kN</span>
+            </div>`;
+    } else {
+        const filas = apoyos.map((n, i) => n.reaccion ? `
+            <tr>
+                <td style="padding:4px 10px;">Apoyo ${i + 1} (${nombreApoyo[n.apoyo] || n.apoyo})</td>
+                <td style="padding:4px 10px; text-align:right;">${fmt(n.reaccion.x)}</td>
+                <td style="padding:4px 10px; text-align:right;">${fmt(n.reaccion.y)}</td>
+                <td style="padding:4px 10px; text-align:right;">${fmt(n.reaccion.m)}</td>
+            </tr>` : '').join('');
+        ecuacionesHTML = `
+            <div class="paso-texto">
+                <strong>📌 Reacciones</strong> (método matricial de la rigidez; en una estructura que no es una viga simple con dos apoyos, las tres ecuaciones de equilibrio no bastan para despejarlas a mano).
+            </div>
+            ${filas ? `<table style="border-collapse:collapse; margin:10px 0;">
+                <tr style="border-bottom:2px solid #bdc3c7;">
+                    <th style="padding:4px 10px; text-align:left;">Apoyo</th>
+                    <th style="padding:4px 10px;">R<sub>x</sub> (kN)</th>
+                    <th style="padding:4px 10px;">R<sub>y</sub> (kN)</th>
+                    <th style="padding:4px 10px;">M (kN·m)</th>
+                </tr>${filas}</table>` : ''}`;
+    }
+
+    const verifHTML = esTramo ? `
+        <div style="margin-top: 20px; padding: 12px; background: #f0f4f8; border-radius: 4px; font-size: 15px;">
+            <strong>🔍 Nota del tramo:</strong> este tramo por sí solo no tiene por qué equilibrarse
+            solo con sus apoyos, porque en los cortes actúan los esfuerzos internos (N, V, M)
+            de la parte separada, que se ven en los diagramas.
+        </div>` : `
+        <div style="margin-top: 20px; padding: 12px; background: #f0f4f8; border-radius: 4px; font-size: 15px;">
+            <strong>🔍 Verificación de equilibrio global:</strong><br>
+            ΣFx = ${verifFx.toFixed(3)} kN &nbsp;|&nbsp; ΣFy = ${verifFy.toFixed(3)} kN &nbsp;|&nbsp; ΣM = ${verifM.toFixed(3)} kN·m
+            &nbsp; ${equilibrioOk ? '✅ Equilibrio cumplido' : '⚠️ Revisar resultados'}
+        </div>`;
+
+    return `
+        <div style="background-color: #fafbfc; border: 1px dashed #bdc3c7; padding: 20px; margin-top: 15px; border-radius: 8px;">
+            <h4 style="color: #2980b9; margin-top: 0; font-size: 18px;">📋 Cálculos para ${tituloCtx}</h4>
+            ${textoIntro}
+            ${textoCargas}
+            ${descomposicionHTML}
+            ${ecuacionesHTML}
+            ${verifHTML}
+            <div class="paso-texto" style="margin-top: 15px; font-style: italic; color: #7f8c8d;">
+                * Valores obtenidos del análisis matricial (método de la rigidez), con E, A e I iguales en todas las barras.
+            </div>
+        </div>`;
+}
+
+// ================================================================
+//  GENERAR REPORTE HTML – CON TRES DIAGRAMAS INDEPENDIENTES SOBRE LA ESTRUCTURA
+// ================================================================
+
+function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
+    const ventanaReporte = window.open('', '_blank');
+
+    let htmlDespiece = "";
+    let separadoresPresentes = separadores.length > 0;
+    let htmlEcuacionesGlobales = "";
+
+    if (separadoresPresentes) {
+        let subs = obtenerSubestructuras();
+        if (subs.length > 1) {
+            htmlDespiece += `
+                <h2>2. Despiece de la Estructura (Análisis por Tramos)</h2>
+                <div class="paso-texto" style="border-left: 4px solid #9b59b6; padding-left: 15px; background: #f4ecf7;">
+                    <strong>Se han colocado separadores de estructura.</strong> Se divide en ${subs.length} tramos para su cálculo por separado.
+                </div>
+            `;
+
+            let globalBarras = [...barras];
+            let globalNodos = [...nodos];
+            let globalPuntuales = [...fuerzasPuntuales];
+            let globalDistribuidas = [...fuerzasDistribuidas];
+
+            subs.forEach((sub, i) => {
+                barras = sub.barras;
+                nodos = sub.nodos;
+                const cargasTramo = cargasParaTramo(sub, globalPuntuales, globalDistribuidas);
+                fuerzasPuntuales = cargasTramo.puntuales;
+                fuerzasDistribuidas = cargasTramo.distribuidas;
+
+                if (typeof dibujar === 'function') dibujar();
+
+                let imgTramo = obtenerImagenRecortada(false);
+                let calculosTramo = generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, `Tramo ${i + 1}`, true);
+
+                htmlDespiece += `
+                    <h3 style="color: #8e44ad; margin-bottom: 0; margin-top: 25px;">Tramo ${i + 1}</h3>
+                    <div class="croquis-caja">
+                        <img src="${imgTramo}" class="croquis-img" alt="Despiece Tramo ${i + 1}">
+                    </div>
+                    ${calculosTramo}
+                `;
+            });
+
+            barras = globalBarras;
+            nodos = globalNodos;
+            fuerzasPuntuales = globalPuntuales;
+            fuerzasDistribuidas = globalDistribuidas;
+
+            if (typeof dibujar === 'function') dibujar();
+        }
+    } else {
+        htmlEcuacionesGlobales = `
+            <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
+            ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
+        `;
+    }
+
+    // --- Generar tres diagramas independientes (N, V, M) sobre la estructura ---
+    let htmlDiagramas = '';
+    let scriptDiagramas = '';
+    if (datosDiagramas && datosDiagramas.length > 0) {
+        // Preparamos los datos de la estructura para el dibujo
+        const datosEstructura = {
+            nodos: nodos.map(n => ({ x: n.x, y: n.y, apoyo: n.apoyo })),
+            barras: barras.map(b => ({
+                n1: { x: b.n1.x, y: b.n1.y },
+                n2: { x: b.n2.x, y: b.n2.y },
+                esCable: b.esCable,
+                rotulaN1: !!b.rotulaN1,
+                rotulaN2: !!b.rotulaN2
+            })),
+            diagramas: datosDiagramas.map(d => ({
+                indice: d.indice, longitud: d.longitud,
+                puntos: d.puntos, extremos: d.extremos
+            }))
+        };
+
+        // Crear tres canvas (uno para cada tipo de esfuerzo)
+        const tipos = [
+            { id: 'diag-N', titulo: 'Axil (N)', tipo: 'N', color: '#e74c3c', relleno: 'rgba(231,76,60,0.2)' },
+            { id: 'diag-V', titulo: 'Cortante (V)', tipo: 'V', color: '#2980b9', relleno: 'rgba(41,128,185,0.2)' },
+            { id: 'diag-M', titulo: 'Flector (M)', tipo: 'M', color: '#27ae60', relleno: 'rgba(39,174,96,0.2)' }
+        ];
+
+        htmlDiagramas = `<h2>4. Diagramas de Esfuerzos (N, V, M)</h2>
+            <div class="paso-texto">Escala común para todas las barras en cada diagrama.
+            N positivo a tracción; V positivo según dM/dx = V; el flector se dibuja
+            del lado traccionado (M positivo, tracción en la fibra inferior de una viga horizontal).</div>
+            <div style="display:flex; flex-direction:column; gap:20px; align-items:center;">`;
+        tipos.forEach(t => {
+            htmlDiagramas += `
+                <div style="border:1px solid #ddd; border-radius:8px; padding:10px; background:#fafafa; width:90%; max-width:700px; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
+                    <h4 style="text-align:center; margin:0 0 5px 0; color:#2c3e50;">${t.titulo}</h4>
+                    <canvas id="${t.id}" width="700" height="300" style="background:#ffffff; border-radius:4px;"></canvas>
+                    <div style="font-size:12px; text-align:center; color:#555; margin-top:4px;">
+                        <span style="color:${t.color};">${t.titulo}</span> &nbsp;|&nbsp; Valores en kN (o kN·m para M)
+                    </div>
+                </div>
+            `;
+        });
+        htmlDiagramas += `</div>`;
+
+        scriptDiagramas = `
+            <script>
+                // Datos de la estructura y diagramas
+                const datosEstructura = ${JSON.stringify(datosEstructura)};
+                const nodos = datosEstructura.nodos;
+                const barras = datosEstructura.barras;
+                const diagramas = datosEstructura.diagramas;
+
+                // Colores
+                const colores = {
+                    N: { linea: '#e74c3c', relleno: 'rgba(231,76,60,0.25)' },
+                    V: { linea: '#2980b9', relleno: 'rgba(41,128,185,0.25)' },
+                    M: { linea: '#27ae60', relleno: 'rgba(39,174,96,0.25)' }
+                };
+                const tiposMap = { N: 'N', V: 'V', M: 'M' };
+
+                // Función para dibujar un diagrama en un canvas
+                function dibujarDiagrama(canvasId, tipo, color, relleno) {
+                    const canvas = document.getElementById(canvasId);
+                    if (!canvas) return;
+                    const ctx = canvas.getContext('2d');
+                    const w = canvas.width;
+                    const h = canvas.height;
+
+                    // Márgenes
+                    const margen = { top: 30, bottom: 30, left: 30, right: 30 };
+
+                    // Escala para ajustar la estructura al canvas
+                    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                    nodos.forEach(n => {
+                        if (n.x < minX) minX = n.x;
+                        if (n.x > maxX) maxX = n.x;
+                        if (n.y < minY) minY = n.y;
+                        if (n.y > maxY) maxY = n.y;
+                    });
+                    const rangoX = maxX - minX || 1;
+                    const rangoY = maxY - minY || 1;
+                    const padX = rangoX * 0.15;
+                    const padY = rangoY * 0.15;
+                    const areaW = w - margen.left - margen.right;
+                    const areaH = h - margen.top - margen.bottom;
+                    const escalaX = areaW / (rangoX + 2 * padX);
+                    const escalaY = areaH / (rangoY + 2 * padY);
+                    const escala = Math.min(escalaX, escalaY);
+                    const offX = margen.left + (areaW - escala * (rangoX + 2 * padX)) / 2 - minX * escala + padX * escala;
+                    const offY = margen.top + (areaH - escala * (rangoY + 2 * padY)) / 2 - minY * escala + padY * escala;
+
+                    function toCanvasX(x) { return offX + x * escala; }
+                    function toCanvasY(y) { return offY + y * escala; }
+
+                    // Limpiar
+                    ctx.clearRect(0, 0, w, h);
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(0, 0, w, h);
+
+                    // --- Dibujar estructura (barras y nodos) en gris claro ---
+                    barras.forEach(b => {
+                        const x1 = toCanvasX(b.n1.x), y1 = toCanvasY(b.n1.y);
+                        const x2 = toCanvasX(b.n2.x), y2 = toCanvasY(b.n2.y);
+                        ctx.save();
+                        ctx.strokeStyle = '#bdc3c7';
+                        ctx.lineWidth = 2;
+                        if (b.esCable) ctx.setLineDash([4, 4]);
+                        ctx.beginPath();
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        ctx.stroke();
+                        ctx.restore();
+                    });
+
+                    // Nodos (solo círculos pequeños en gris)
+                    nodos.forEach(n => {
+                        const x = toCanvasX(n.x), y = toCanvasY(n.y);
+                        ctx.beginPath();
+                        ctx.arc(x, y, 4, 0, 2 * Math.PI);
+                        ctx.fillStyle = '#7f8c8d';
+                        ctx.fill();
+                        ctx.strokeStyle = '#95a5a6';
+                        ctx.lineWidth = 1;
+                        ctx.stroke();
+                    });
+
+                    // --- Dibujar el diagrama correspondiente (tipo) ---
+                    // Escala COMÚN a todas las barras: el máximo global del
+                    // esfuerzo marca la altura, para poder comparar barras.
+                    // El diagrama nace del eje de la barra (sin desplazamiento).
+                    // Lado: M se dibuja del lado traccionado; N y V positivos
+                    // hacia el lado contrario de la normal local.
+                    let maxGlobal = 0.01;
+                    diagramas.forEach(d => d.puntos.forEach(pt => {
+                        maxGlobal = Math.max(maxGlobal, Math.abs(pt[tipo]));
+                    }));
+                    const factor = 55 / maxGlobal;
+                    const signoLado = (tipo === 'M') ? 1 : -1;
+
+                    diagramas.forEach((d) => {
+                        const barraEstructura = barras[d.indice];
+                        if (!barraEstructura) return;
+
+                        const x1 = toCanvasX(barraEstructura.n1.x);
+                        const y1 = toCanvasY(barraEstructura.n1.y);
+                        const x2 = toCanvasX(barraEstructura.n2.x);
+                        const y2 = toCanvasY(barraEstructura.n2.y);
+                        const dx = x2 - x1, dy = y2 - y1;
+                        const L = Math.sqrt(dx*dx + dy*dy);
+                        if (L < 1) return;
+                        const nx = -dy / L; // normal
+                        const ny = dx / L;
+
+                        const puntos = d.puntos;
+                        const valores = puntos.map(p => p[tipo]);
+
+                        // Dibujar relleno
+                        ctx.beginPath();
+                        let primerPunto = true;
+                        for (let i = 0; i < puntos.length; i++) {
+                            const t = puntos[i].x / d.longitud;
+                            const px = x1 + t * dx;
+                            const py = y1 + t * dy;
+                            const val = valores[i];
+                            const ddesp = signoLado * val * factor;
+                            const cx = px + ddesp * nx;
+                            const cy = py + ddesp * ny;
+                            if (primerPunto) {
+                                ctx.moveTo(cx, cy);
+                                primerPunto = false;
+                            } else {
+                                ctx.lineTo(cx, cy);
+                            }
+                        }
+                        // Cerrar hasta el eje de la barra
+                        for (let i = puntos.length - 1; i >= 0; i--) {
+                            const t = puntos[i].x / d.longitud;
+                            const px = x1 + t * dx;
+                            const py = y1 + t * dy;
+                            const cx = px;
+                            const cy = py;
+                            ctx.lineTo(cx, cy);
+                        }
+                        ctx.closePath();
+                        ctx.fillStyle = relleno;
+                        ctx.fill();
+                        ctx.strokeStyle = color;
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+
+                        // Mostrar valores máximos y mínimos
+                        let idxMax = 0, idxMin = 0;
+                        for (let i = 0; i < valores.length; i++) {
+                            if (valores[i] > valores[idxMax]) idxMax = i;
+                            if (valores[i] < valores[idxMin]) idxMin = i;
+                        }
+                        const tMax = puntos[idxMax].x / d.longitud;
+                        const pxMax = x1 + tMax * dx;
+                        const pyMax = y1 + tMax * dy;
+                        const dMax = signoLado * valores[idxMax] * factor;
+                        const cxMax = pxMax + dMax * nx;
+                        const cyMax = pyMax + dMax * ny;
+                        ctx.save();
+                        ctx.font = 'bold 11px Arial';
+                        ctx.fillStyle = color;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'bottom';
+                        if (Math.abs(valores[idxMax]) > 0.01) ctx.fillText(valores[idxMax].toFixed(1), cxMax, cyMax - 3);
+
+                        const tMin = puntos[idxMin].x / d.longitud;
+                        const pxMin = x1 + tMin * dx;
+                        const pyMin = y1 + tMin * dy;
+                        const dMin = signoLado * valores[idxMin] * factor;
+                        const cxMin = pxMin + dMin * nx;
+                        const cyMin = pyMin + dMin * ny;
+                        ctx.textBaseline = 'top';
+                        if (Math.abs(valores[idxMin]) > 0.01 && idxMin !== idxMax) ctx.fillText(valores[idxMin].toFixed(1), cxMin, cyMin + 3);
+                        ctx.restore();
+
+                        // Etiqueta del tipo (N, V, M) al inicio de la barra
+                        ctx.save();
+                        ctx.font = 'bold 12px Arial';
+                        ctx.fillStyle = color;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        const cx0 = x1;
+                        const cy0 = y1;
+                        ctx.fillText(tipo, cx0, cy0 - 12);
+                        ctx.restore();
+                    });
+
+                    // Leyenda dentro del canvas
+                    ctx.save();
+                    ctx.font = '12px Arial';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'top';
+                    const legX = w - 150, legY = 10;
+                    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+                    ctx.fillRect(legX, legY, 130, 30);
+                    ctx.strokeStyle = '#ccc';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(legX, legY, 130, 30);
+                    ctx.fillStyle = color;
+                    ctx.fillText('● ' + tipo, legX + 10, legY + 6);
+                    ctx.restore();
+                }
+
+                // Dibujar cada diagrama
+                const tipos = ['N', 'V', 'M'];
+                const coloresMap = {
+                    N: { color: '#e74c3c', relleno: 'rgba(231,76,60,0.25)' },
+                    V: { color: '#2980b9', relleno: 'rgba(41,128,185,0.25)' },
+                    M: { color: '#27ae60', relleno: 'rgba(39,174,96,0.25)' }
+                };
+                tipos.forEach(t => {
+                    dibujarDiagrama('diag-' + t, t, coloresMap[t].color, coloresMap[t].relleno);
+                });
+            <\/script>
+        `;
+    }
+
+    // Escribir el reporte completo
+    ventanaReporte.document.write(`
+        <!DOCTYPE html>
+        <html lang="es">
+        <head>
+            <meta charset="UTF-8">
+            <title>Resolución del Ejercicio</title>
+            <link href="https://fonts.googleapis.com/css2?family=Architects+Daughter&display=swap" rel="stylesheet">
+            <style>
+                body { 
+                    font-family: 'Architects Daughter', cursive, sans-serif; 
+                    color: #2c3e50; 
+                    line-height: 1.5; 
+                    margin: 30px; 
+                    background-color: #f7f9fa; 
+                    font-size: 17px;
+                }
+                .hoja-examen { 
+                    max-width: 800px; 
+                    margin: 0 auto; 
+                    background: #ffffff; 
+                    padding: 40px; 
+                    border: 1px solid #d5dbdb; 
+                    box-shadow: 0 4px 10px rgba(0,0,0,0.05); 
+                }
+                header { 
+                    border-bottom: 2px dashed #bdc3c7; 
+                    padding-bottom: 12px; 
+                    margin-bottom: 25px; 
+                    font-size: 15px;
+                }
+                h1 { font-size: 24px; color: #2980b9; margin-top: 0; }
+                h2 { font-size: 20px; color: #c0392b; margin-top: 30px; border-bottom: 1px solid #f2f4f4; padding-bottom: 5px; }
+                .croquis-caja { text-align: center; margin: 20px 0; padding: 10px; background: #fff; border: 1px dashed #bdc3c7; border-radius: 8px;}
+                .croquis-img { max-width: 100%; height: auto; }
+                .paso-texto { margin: 15px 0; text-align: left; }
+                
+                .ecuacion-bloque { 
+                    padding: 10px 20px; 
+                    margin: 12px 0; 
+                    font-size: 19px; 
+                    color: #1a252f;
+                }
+                
+                .resaltado-amarillo { 
+                    background-color: #ffeaa7; 
+                    padding: 2px 8px; 
+                    border-radius: 3px; 
+                    font-weight: bold;
+                    color: #000;
+                    display: inline-block;
+                }
+                .resaltado-azul {
+                    color: #2980b9;
+                    font-weight: bold;
+                }
+                
+                .btn-print { 
+                    background-color: #ffffff; 
+                    color: #7f8c8d; 
+                    border: 1px dashed #bdc3c7; 
+                    padding: 6px 12px; 
+                    font-family: 'Architects Daughter', cursive; 
+                    font-size: 13px; 
+                    cursor: pointer; 
+                    float: right; 
+                }
+                .btn-print:hover { background-color: #f2f4f4; color: #34495e; }
+                @media print {
+                    .no-print { display: none; }
+                    body { background: white; margin: 0; font-size: 16px; }
+                    .hoja-examen { border: none; padding: 0; box-shadow: none; }
+                }
+            </style>
+        </head>
+        <body>
+            <div class="hoja-examen">
+                <button class="btn-print no-print" onclick="window.print()">[ Imprimir / Guardar PDF ]</button>
+                <header>
+                    <strong>Ejercicio de Estática: Calcular las reacciones de esta viga</strong>
+                </header>
+
+                <h1>1. Esquema Inicial de la Estructura</h1>
+                <div class="paso-texto">
+                    A partir del modelo propuesto en el lienzo gráfico, identificamos la distribución de luces, apoyos y cargas mecánicas aplicadas sobre el sólido:
+                </div>
+                
+                <div class="croquis-caja">
+                    <img src="${imgEnunciado}" class="croquis-img" alt="Esquema Inicial">
+                </div>
+
+                ${htmlDespiece}
+                ${htmlEcuacionesGlobales}
+
+                <h2>3. Diagrama de Cuerpo Libre Final</h2>
+                <div class="paso-texto">
+                    A continuación se muestran las reacciones obtenidas. Las flechas de colores indican:
+                    <br> 🔵 <span style="color:#3498db; font-weight:bold;">Azul</span> → componente horizontal (R<sub>x</sub>)
+                    <br> 🟢 <span style="color:#2ecc71; font-weight:bold;">Verde</span> → componente vertical (R<sub>y</sub>)
+                    <br> 🟠 <span style="color:#e67e22; font-weight:bold;">Naranja</span> → momento (M)
+                    <br><br>
+                    <em>Nota: Los valores numéricos aparecen junto a cada flecha en el dibujo.</em>
+                </div>
+
+                <div class="croquis-caja">
+                    <img src="${imgResultados}" class="croquis-img" alt="Reacciones Finales">
+                </div>
+
+                ${htmlDiagramas}
+                ${scriptDiagramas}
+                
+                <div class="paso-texto" style="font-style: italic;">
+                    ✔ Fin del ejercicio.
+                </div>
+            </div>
+        </body>
+        </html>
+    `);
+    ventanaReporte.document.close();
+}
+
+// --- INICIALIZACIÓN ---
+dibujar();
+
+// Registro del service worker para poder instalar la app y usarla sin
+// conexión (solo funciona servida por https o en localhost).
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('service-worker.js').catch(() => {});
+}
+document.getElementById('btn-calcular-estructura').addEventListener('click', calcularEstructura);

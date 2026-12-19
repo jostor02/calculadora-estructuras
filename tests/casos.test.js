@@ -1,0 +1,255 @@
+// Casos de prueba con resultados conocidos de Resistencia de Materiales.
+// Ejecutar con:  node tests/casos.test.js
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+
+const raiz = path.join(__dirname, '..');
+
+// --- DOM mínimo para poder cargar script.js fuera del navegador ---
+function ctxStub() {
+    return new Proxy({}, {
+        get: (obj, prop) => (prop in obj ? obj[prop] : () => {}),
+        set: (obj, prop, val) => { obj[prop] = val; return true; }
+    });
+}
+function canvasStub() {
+    return {
+        width: 800, height: 600,
+        getContext: () => ctxStub(),
+        addEventListener: () => {},
+        getBoundingClientRect: () => ({ left: 0, top: 0 }),
+        toDataURL: () => 'data:image/png;base64,'
+    };
+}
+function elementoStub() {
+    return {
+        addEventListener: () => {},
+        classList: { add: () => {}, remove: () => {} },
+        style: {}, value: '0', checked: false, innerHTML: '', textContent: ''
+    };
+}
+const lienzo = canvasStub();
+const sandbox = {
+    console,
+    alert: (msg) => { throw new Error('alert: ' + msg); },
+    document: {
+        getElementById: (id) => (id === 'lienzo' ? lienzo : elementoStub()),
+        querySelectorAll: () => [],
+        createElement: () => canvasStub()
+    },
+    window: {
+        open: () => ({ document: { write: () => {}, close: () => {} } })
+    }
+};
+sandbox.window.document = sandbox.document;
+vm.createContext(sandbox);
+
+const codigo = fs.readFileSync(path.join(raiz, 'math.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(raiz, 'script.js'), 'utf8') + '\n' +
+    `globalThis.__api = {
+        get nodos() { return nodos; }, set nodos(v) { nodos = v; },
+        get barras() { return barras; }, set barras(v) { barras = v; },
+        get fuerzasPuntuales() { return fuerzasPuntuales; }, set fuerzasPuntuales(v) { fuerzasPuntuales = v; },
+        get fuerzasDistribuidas() { return fuerzasDistribuidas; }, set fuerzasDistribuidas(v) { fuerzasDistribuidas = v; },
+        get separadores() { return separadores; }, set separadores(v) { separadores = v; },
+        get ultimoCalculo() { return ultimoCalculo; },
+        calcularEstructura, GRID_SIZE, MARGIN
+    };`;
+vm.runInContext(codigo, sandbox);
+const api = sandbox.__api;
+const G = api.GRID_SIZE, M = api.MARGIN;
+
+// Nodo en coordenadas físicas (metros, Y hacia arriba). Se desplaza el
+// origen para que todo caiga dentro del lienzo.
+function nodo(x, y, apoyo = null, anguloApoyo = 0) {
+    return { x: M + x * G, y: M + (8 - y) * G, apoyo, anguloApoyo };
+}
+function barra(n1, n2, extra = {}) {
+    return { n1, n2, esCable: false, rotulaN1: false, rotulaN2: false, activoCable: true, ...extra };
+}
+function puntual(barraRef, x, y, magnitud, angulo = 0) {
+    return { barra: barraRef, x: M + x * G, y: M + (8 - y) * G, magnitud, angulo };
+}
+function distribuida(barraRef, t1, t2, q1, q2) {
+    const p = (t) => ({
+        x: barraRef.n1.x + t * (barraRef.n2.x - barraRef.n1.x),
+        y: barraRef.n1.y + t * (barraRef.n2.y - barraRef.n1.y),
+        t
+    });
+    return { barra: barraRef, p1: p(t1), p2: p(t2), q1, q2 };
+}
+function montar(nodos, barras, puntuales = [], distribuidas = []) {
+    api.nodos = nodos;
+    api.barras = barras;
+    api.fuerzasPuntuales = puntuales;
+    api.fuerzasDistribuidas = distribuidas;
+    api.separadores = [];
+    api.calcularEstructura();
+    return api.ultimoCalculo.datosDiagramas;
+}
+function puntoEn(datos, indiceBarra, x, lado = 1) {
+    const pts = datos[indiceBarra].puntos.filter(p => Math.abs(p.x - x) < 1e-6);
+    if (!pts.length) throw new Error(`sin punto en x=${x}`);
+    return lado > 0 ? pts[pts.length - 1] : pts[0];
+}
+
+let fallos = 0;
+function cerca(nombre, obtenido, esperado, tol = 1e-6) {
+    const ok = Math.abs(obtenido - esperado) <= tol;
+    if (!ok) fallos++;
+    console.log(`${ok ? 'OK  ' : 'FALLO'} ${nombre}: ${obtenido.toFixed(4)} (esperado ${esperado})`);
+}
+
+// 1. Biapoyada L=4, P=10 en el centro: R=5/5, V=+5/-5, Mmax=10.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [puntual(viga, 2, 0, 10)]);
+    cerca('1 R_Ay', a.reaccion.y, 5);
+    cerca('1 R_By', b.reaccion.y, 5);
+    cerca('1 V(0)', puntoEn(datos, 0, 0).V, 5);
+    cerca('1 V(2-)', puntoEn(datos, 0, 2, -1).V, 5);
+    cerca('1 V(2+)', puntoEn(datos, 0, 2, 1).V, -5);
+    cerca('1 M(2)', puntoEn(datos, 0, 2).M, 10);
+    cerca('1 M(0)', puntoEn(datos, 0, 0).M, 0);
+    cerca('1 M(4)', puntoEn(datos, 0, 4).M, 0);
+}
+
+// 2. Biapoyada L=4, q=5 uniforme: R=10/10, V de 10 a -10, Mmax=10.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0, 1, 5, 5)]);
+    cerca('2 R_Ay', a.reaccion.y, 10);
+    cerca('2 V(0)', puntoEn(datos, 0, 0).V, 10);
+    cerca('2 V(2)', puntoEn(datos, 0, 2).V, 0);
+    cerca('2 V(4)', puntoEn(datos, 0, 4).V, -10);
+    cerca('2 M(2)', puntoEn(datos, 0, 2).M, 10);
+    cerca('2 M(4)', puntoEn(datos, 0, 4).M, 0);
+}
+
+// 3. Biapoyada L=4, q=5 solo entre x=1 y x=2:
+//    total 5 kN en x=1.5 -> R_A=3.125, R_B=1.875, M(2)=3.75.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0.25, 0.5, 5, 5)]);
+    cerca('3 R_Ay', a.reaccion.y, 3.125);
+    cerca('3 R_By', b.reaccion.y, 1.875);
+    cerca('3 V(2)', puntoEn(datos, 0, 2).V, -1.875);
+    cerca('3 V(3)', puntoEn(datos, 0, 3).V, -1.875);
+    cerca('3 M(2)', puntoEn(datos, 0, 2).M, 3.75);
+    cerca('3 M(4)', puntoEn(datos, 0, 4).M, 0);
+}
+
+// 4. Biapoyada L=4, triangular q=0 -> 10: total 20, R_A=20/3, R_B=40/3.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0, 1, 0, 10)]);
+    cerca('4 R_Ay', a.reaccion.y, 20 / 3, 1e-9);
+    cerca('4 R_By', b.reaccion.y, 40 / 3, 1e-9);
+    cerca('4 M(4)', puntoEn(datos, 0, 4).M, 0, 1e-9);
+    // V=0 en x = 4/sqrt(3); Mmax = 40/(9*sqrt(3)) * ... valor conocido:
+    const mMax = Math.max(...datos[0].puntos.map(p => p.M));
+    cerca('4 Mmax', mMax, 160 / (9 * Math.sqrt(3)), 1e-6); // q·L²/(9·√3)
+}
+
+// 5. Voladizo L=4 empotrado a la izquierda, P=10 en punta:
+//    R_y=10, M empotramiento 40 (horario), M(x) de -40 a 0, V=+10.
+{
+    const a = nodo(0, 0, 'empotrado'), b = nodo(4, 0);
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [puntual(viga, 4, 0, 10)]);
+    cerca('5 R_Ay', a.reaccion.y, 10);
+    cerca('5 M_reaccion', a.reaccion.m, 40);
+    cerca('5 M(0)', puntoEn(datos, 0, 0).M, -40);
+    cerca('5 M(4)', puntoEn(datos, 0, 4).M, 0);
+    cerca('5 V(2)', puntoEn(datos, 0, 2).V, 10);
+}
+
+// 6. Biempotrada L=4, q=5: momentos de empotramiento qL²/12 = 6.667,
+//    M centro = qL²/24 = 3.333.
+{
+    const a = nodo(0, 0, 'empotrado'), b = nodo(4, 0, 'empotrado');
+    const viga = barra(a, b);
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0, 1, 5, 5)]);
+    cerca('6 M(0)', puntoEn(datos, 0, 0).M, -20 / 3, 1e-9);
+    cerca('6 M(2)', puntoEn(datos, 0, 2).M, 10 / 3, 1e-9);
+    cerca('6 M(4)', puntoEn(datos, 0, 4).M, -20 / 3, 1e-9);
+}
+
+// 7. Viga con rótula en el extremo izquierdo (apoyo fijo) y empotrada a la
+//    derecha, q=5, L=4: R_A = 3qL/8 = 7.5, M_emp = qL²/8 = 10.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'empotrado');
+    const viga = barra(a, b, { rotulaN1: true });
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0, 1, 5, 5)]);
+    cerca('7 R_Ay', a.reaccion.y, 7.5, 1e-9);
+    cerca('7 M(0) rotula', puntoEn(datos, 0, 0).M, 0, 1e-9);
+    cerca('7 M(4)', puntoEn(datos, 0, 4).M, -10, 1e-9);
+}
+
+// 8. Barra biarticulada entre apoyos con q=5: como biapoyada, Mmax=10,
+//    y no debe dar matriz singular por los giros libres.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const viga = barra(a, b, { rotulaN1: true, rotulaN2: true });
+    const datos = montar([a, b], [viga], [], [distribuida(viga, 0, 1, 5, 5)]);
+    cerca('8 R_Ay', a.reaccion.y, 10, 1e-9);
+    cerca('8 M(2)', puntoEn(datos, 0, 2).M, 10, 1e-9);
+}
+
+// 9. Pórtico: pilar empotrado de 3 m y viga de 4 m con P=10 en el extremo
+//    libre de la viga. Equilibrio global: R_y=10, momento en base=40.
+{
+    const base = nodo(0, 0, 'empotrado');
+    const esquina = nodo(0, 3);
+    const punta = nodo(4, 3);
+    const pilar = barra(base, esquina);
+    const viga = barra(esquina, punta);
+    const datos = montar([base, esquina, punta], [pilar, viga], [puntual(viga, 4, 3, 10)]);
+    cerca('9 R_y base', base.reaccion.y, 10, 1e-9);
+    cerca('9 M base', base.reaccion.m, 40, 1e-6);
+    cerca('9 M viga en esquina', puntoEn(datos, 1, 0).M, -40, 1e-6);
+    cerca('9 M viga en punta', puntoEn(datos, 1, 4).M, 0, 1e-9);
+    // Axil del pilar: compresión de 10 kN -> N = -10.
+    cerca('9 N pilar', puntoEn(datos, 0, 1.5).N, -10, 1e-6);
+}
+
+// 10. Cable: viga biapoyada de 4 m con un cable vertical en el centro
+//     anclado arriba; sin carga transversal sobre el cable no debe fallar
+//     por el giro libre del nudo del cable. Con q=5 el cable trabaja a
+//     tracción (N>0) y descarga los apoyos.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil');
+    const centro = nodo(2, 0);
+    const anclaje = nodo(2, 3, 'fijo');
+    const viga1 = barra(a, centro);
+    const viga2 = barra(centro, b);
+    const cable = barra(centro, anclaje, { esCable: true });
+    const datos = montar([a, b, centro, anclaje], [viga1, viga2, cable], [],
+        [distribuida(viga1, 0, 1, 5, 5), distribuida(viga2, 0, 1, 5, 5)]);
+    const nCable = datos[2].puntos[0].N;
+    cerca('10 cable activo', cable.activoCable ? 1 : 0, 1);
+    if (!(nCable > 0)) { fallos++; console.log(`FALLO 10 N cable traccion: ${nCable}`); }
+    else console.log(`OK   10 N cable traccion: ${nCable.toFixed(4)}`);
+    cerca('10 equilibrio vertical', a.reaccion.y + b.reaccion.y + anclaje.reaccion.y, 20, 1e-6);
+}
+
+// 11. Apoyo móvil inclinado 45°: viga horizontal apoyada en fijo a la
+//     izquierda y móvil inclinado a la derecha, P=10 en el centro.
+//     La reacción del móvil va en la normal (45°); equilibrio global.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0, 'movil', 45);
+    const viga = barra(a, b);
+    montar([a, b], [viga], [puntual(viga, 2, 0, 10)]);
+    cerca('11 equilibrio Fy', a.reaccion.y + b.reaccion.y, 10, 1e-6);
+    cerca('11 equilibrio Fx', a.reaccion.x + b.reaccion.x, 0, 1e-6);
+    // Reacción del móvil paralela a la normal (sin45, cos45): Rx = Ry.
+    cerca('11 R_movil Rx=Ry', b.reaccion.x - b.reaccion.y, 0, 1e-6);
+}
+
+console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
+process.exit(fallos === 0 ? 0 : 1);

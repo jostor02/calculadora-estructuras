@@ -1,0 +1,19 @@
+{
+  "name": "Calculadora de Estructuras",
+  "short_name": "Estructuras",
+  "description": "Reacciones y diagramas de axil, cortante y flector para estudiar estructuras.",
+  "lang": "es",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "background_color": "#ecf0f1",
+  "theme_color": "#2c3e50",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
