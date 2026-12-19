@@ -693,6 +693,7 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('29 barras borradas', api.barras.length, 0);
     cerca('29 fuerzas borradas', api.fuerzasPuntuales.length + api.fuerzasDistribuidas.length, 0);
     elementoStub('btn-borrar-todo').clic();
+    elementoStub('btn-borrar-todo').clic();
     cerca('29 borrar todo', api.nodos.length, 0);
 }
 

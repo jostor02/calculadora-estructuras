@@ -3414,9 +3414,20 @@ function borrarTodo() {
     dibujar();
 }
 
-document.getElementById('btn-borrar-todo').addEventListener('click', () => {
-    if (typeof confirm === 'function'
-        && !confirm('¿Borrar toda la estructura y empezar de cero?')) return;
+let borrarTodoArmado = false;
+document.getElementById('btn-borrar-todo').addEventListener('click', (event) => {
+    const boton = event.currentTarget || document.getElementById('btn-borrar-todo');
+    if (!borrarTodoArmado) {
+        borrarTodoArmado = true;
+        boton.textContent = '⚠️ ¿Seguro? Pulsa otra vez';
+        setTimeout(() => {
+            borrarTodoArmado = false;
+            boton.textContent = '🗑️ Borrar todo';
+        }, 3000);
+        return;
+    }
+    borrarTodoArmado = false;
+    boton.textContent = '🗑️ Borrar todo';
     borrarTodo();
 });
 
