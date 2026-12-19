@@ -3420,7 +3420,7 @@ document.getElementById('btn-borrar-todo').addEventListener('click', (event) => 
     if (!borrarTodoArmado) {
         borrarTodoArmado = true;
         boton.textContent = '⚠️ ¿Seguro? Pulsa otra vez';
-        setTimeout(() => {
+        if (typeof setTimeout === 'function') setTimeout(() => {
             borrarTodoArmado = false;
             boton.textContent = '🗑️ Borrar todo';
         }, 3000);
