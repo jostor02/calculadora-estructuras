@@ -391,5 +391,22 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('15 rotula junto al extremo', api.barras[1].rotulaN2 ? 1 : 0, 1);
 }
 
+// 16. Barra de 6 m (2 a 8) y rotula a 1,5 m del extremo derecho (6,5):
+//     tiene que partir ahi y articular en 6,5, no en el extremo.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    const clic = (xm, ym) => lienzo.clic(M + xm * G, M + ym * G);
+    elementos['btn-barra'].clic();
+    clic(2, 3); clic(8, 3);
+    elementos['btn-rotula'].clic();
+    clic(6.5, 3);
+    cerca('16 barra partida', api.barras.length, 2);
+    const nodoRotula = api.nodos.find(n => Math.abs(n.x - (M + 6.5 * G)) < 1);
+    cerca('16 nodo en 6,5', nodoRotula ? 1 : 0, 1);
+    cerca('16 rotula en 6,5', api.barras[0].rotulaN2 ? 1 : 0, 1);
+    cerca('16 extremo derecho sin rotula', api.barras[1].rotulaN2 ? 1 : 0, 0);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);

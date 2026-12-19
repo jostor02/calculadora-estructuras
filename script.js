@@ -602,7 +602,7 @@ canvas.addEventListener('click', function (event) {
             const Lpx = Math.hypot(pt.barra.n2.x - pt.barra.n1.x,
                                    pt.barra.n2.y - pt.barra.n1.y);
             const distExtremo = Math.min(pt.t, 1 - pt.t) * Lpx;
-            if (distExtremo <= 1.5 * GRID_SIZE) {
+            if (distExtremo <= 0.5 * GRID_SIZE) {
                 // Junto a un extremo: articular (o desarticular) ese extremo
                 if (pt.t <= 0.5) pt.barra.rotulaN1 = !pt.barra.rotulaN1;
                 else pt.barra.rotulaN2 = !pt.barra.rotulaN2;
@@ -795,8 +795,8 @@ function dibujarRotulas() {
         if (L === 0) return;
         const ux = dx / L, uy = dy / L;
         const extremos = [];
-        if (barra.rotulaN1) extremos.push({ x: barra.n1.x + ux * 16, y: barra.n1.y + uy * 16 });
-        if (barra.rotulaN2) extremos.push({ x: barra.n2.x - ux * 16, y: barra.n2.y - uy * 16 });
+        if (barra.rotulaN1) extremos.push({ x: barra.n1.x, y: barra.n1.y });
+        if (barra.rotulaN2) extremos.push({ x: barra.n2.x, y: barra.n2.y });
         extremos.forEach(pt => {
             ctx.beginPath();
             ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
