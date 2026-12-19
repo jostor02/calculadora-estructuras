@@ -95,12 +95,17 @@ document.getElementById('btn-aceptar-fd').addEventListener('click', () => {
     let q1 = parseFloat(document.getElementById('inp-fd-q1').value);
     let q2 = parseFloat(document.getElementById('inp-fd-q2').value);
     if (!isNaN(q1) && !isNaN(q2) && pendienteFuerzaDistribuida) {
-        fuerzasDistribuidas.push({
-            barra: pendienteFuerzaDistribuida.barra,
-            p1: pendienteFuerzaDistribuida.p1,
-            p2: pendienteFuerzaDistribuida.p2,
-            q1: q1,
-            q2: q2
+        // Una carga puede atravesar varias barras: se crea un tramo de
+        // distribuida por barra, con q interpolada entre q1 (primer clic)
+        // y q2 (segundo clic) segun la distancia recorrida.
+        pendienteFuerzaDistribuida.segmentos.forEach(seg => {
+            fuerzasDistribuidas.push({
+                barra: seg.barra,
+                p1: seg.p1,
+                p2: seg.p2,
+                q1: q1 + (q2 - q1) * seg.frac1,
+                q2: q1 + (q2 - q1) * seg.frac2
+            });
         });
     }
     cerrarModal('modal-fuerza-distribuida');
@@ -339,6 +344,66 @@ function obtenerPuntoEnBarra(px, py) {
     return mejor;
 }
 
+// Segmentos de una carga distribuida entre dos clics, que pueden estar
+// en barras distintas (p. ej. q sobre una viga partida en varios tramos
+// por apoyos o rotulas). Busca el camino de barras unidas entre ambos
+// puntos y devuelve un segmento por barra, con la fraccion del recorrido
+// total en cada extremo para interpolar q1 -> q2.
+function segmentosDistribuida(inicio, fin) {
+    // Camino de barras entre inicio.barra y fin.barra (BFS por nodos)
+    const padre = new Map([[inicio.barra, null]]);
+    const cola = [inicio.barra];
+    while (cola.length) {
+        const b = cola.shift();
+        if (b === fin.barra) break;
+        barras.forEach(otra => {
+            if (!padre.has(otra) &&
+                (otra.n1 === b.n1 || otra.n1 === b.n2 || otra.n2 === b.n1 || otra.n2 === b.n2)) {
+                padre.set(otra, b);
+                cola.push(otra);
+            }
+        });
+    }
+    if (!padre.has(fin.barra)) return null;
+    const camino = [];
+    for (let b = fin.barra; b; b = padre.get(b)) camino.unshift(b);
+
+    const nodoComun = (a, b) =>
+        (a.n1 === b.n1 || a.n1 === b.n2) ? a.n1 : a.n2;
+    const puntoEn = (barra, t) => ({
+        x: barra.n1.x + t * (barra.n2.x - barra.n1.x),
+        y: barra.n1.y + t * (barra.n2.y - barra.n1.y),
+        t
+    });
+
+    const crudos = [];
+    camino.forEach((barra, i) => {
+        const tA = i === 0 ? inicio.t
+            : (nodoComun(camino[i - 1], barra) === barra.n1 ? 0 : 1);
+        const tB = i === camino.length - 1 ? fin.t
+            : (nodoComun(barra, camino[i + 1]) === barra.n1 ? 0 : 1);
+        const L = Math.hypot(barra.n2.x - barra.n1.x, barra.n2.y - barra.n1.y);
+        const long = Math.abs(tB - tA) * L;
+        if (long > 0.5) crudos.push({ barra, tA, tB, long });
+    });
+    const total = crudos.reduce((sum, seg) => sum + seg.long, 0);
+    if (!total) return null;
+
+    let acumulado = 0;
+    return crudos.map(seg => {
+        const fracA = acumulado / total;
+        acumulado += seg.long;
+        const fracB = acumulado / total;
+        // p1/p2 siempre en orden de la barra (t creciente)
+        if (seg.tA <= seg.tB) {
+            return { barra: seg.barra, p1: puntoEn(seg.barra, seg.tA),
+                     p2: puntoEn(seg.barra, seg.tB), frac1: fracA, frac2: fracB };
+        }
+        return { barra: seg.barra, p1: puntoEn(seg.barra, seg.tB),
+                 p2: puntoEn(seg.barra, seg.tA), frac1: fracB, frac2: fracA };
+    });
+}
+
 function buscarElementoCercano(x, y) {
     let n = nodos.find(n => Math.sqrt((n.x - x) ** 2 + (n.y - y) ** 2) < 20);
     if (n) return { tipo: 'nodo', datos: n };
@@ -574,11 +639,12 @@ canvas.addEventListener('click', function (event) {
             if (!puntoInicioDistribuida) {
                 puntoInicioDistribuida = pt;
             } else {
-                if (pt.barra === puntoInicioDistribuida.barra) {
-                    let p1 = puntoInicioDistribuida.t < pt.t ? puntoInicioDistribuida : pt;
-                    let p2 = puntoInicioDistribuida.t < pt.t ? pt : puntoInicioDistribuida;
-                    pendienteFuerzaDistribuida = { barra: pt.barra, p1: p1, p2: p2 };
+                const segmentos = segmentosDistribuida(puntoInicioDistribuida, pt);
+                if (segmentos && segmentos.length) {
+                    pendienteFuerzaDistribuida = { segmentos };
                     abrirModal('modal-fuerza-distribuida');
+                } else {
+                    alert('Esos dos puntos no estan conectados por barras: la carga distribuida tiene que ir sobre barras unidas entre si.');
                 }
                 puntoInicioDistribuida = null;
             }

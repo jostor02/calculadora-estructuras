@@ -54,7 +54,7 @@ const codigo = fs.readFileSync(path.join(raiz, 'math.js'), 'utf8') + '\n' +
         get fuerzasDistribuidas() { return fuerzasDistribuidas; }, set fuerzasDistribuidas(v) { fuerzasDistribuidas = v; },
         get separadores() { return separadores; }, set separadores(v) { separadores = v; },
         get ultimoCalculo() { return ultimoCalculo; },
-        calcularEstructura, GRID_SIZE, MARGIN
+        calcularEstructura, segmentosDistribuida, GRID_SIZE, MARGIN
     };`;
 vm.runInContext(codigo, sandbox);
 const api = sandbox.__api;
@@ -281,6 +281,35 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('12 N inclinada', datos[3].puntos[0].N, -72.5 * Math.sqrt(20) / 4, 1e-6);
     cerca('12 M en rotula 2', puntoEn(datos, 0, 4.5).M, 0, 1e-6);
     cerca('12 M en 4', puntoEn(datos, 2, 6).M, 0, 1e-6);
+}
+
+// 13. Carga distribuida atravesando varias barras: la misma q=10 del
+//     caso 12 colocada con dos clics (inicio de 1-2 a fin de 3-4) debe
+//     generar tres segmentos y dar las mismas reacciones.
+{
+    const n1 = nodo(0, 4, 'movil');
+    const n2 = nodo(4.5, 4);
+    const n3 = nodo(6, 4, 'fijo');
+    const n4 = nodo(12, 4);
+    const n5 = nodo(14, 0, 'fijo');
+    const b12 = barra(n1, n2, { rotulaN2: true });
+    const b23 = barra(n2, n3);
+    const b34 = barra(n3, n4);
+    const b45 = barra(n4, n5, { rotulaN1: true, rotulaN2: true });
+    api.nodos = [n1, n2, n3, n4, n5];
+    api.barras = [b12, b23, b34, b45];
+    const segs = api.segmentosDistribuida(
+        { barra: b12, x: n1.x, y: n1.y, t: 0 },
+        { barra: b34, x: n4.x, y: n4.y, t: 1 });
+    cerca('13 segmentos', segs.length, 3);
+    const dists = segs.map(seg => ({
+        barra: seg.barra, p1: seg.p1, p2: seg.p2, q1: 10, q2: 10
+    }));
+    montar([n1, n2, n3, n4, n5], [b12, b23, b34, b45],
+        [puntual(b34, 12, 4, 50)], dists);
+    cerca('13 R1y', n1.reaccion.y, 22.5, 1e-6);
+    cerca('13 R3y', n3.reaccion.y, 75, 1e-6);
+    cerca('13 R5y', n5.reaccion.y, 72.5, 1e-6);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
