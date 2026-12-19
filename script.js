@@ -920,10 +920,13 @@ function pintarFlechasReaccionCanvas() {
             ctx.closePath();
             ctx.fill();
             ctx.font = 'bold 12px Courier New';
-            ctx.textAlign = 'right';
-            if (dirX < 0) ctx.textAlign = 'left';
             ctx.fillStyle = '#3498db';
-            ctx.fillText(`R${indiceApoyo}_x = ${nodo.reaccion.x.toFixed(1)} kN`, inicioX - dirX * 5, nodo.y - 12);
+            const etiquetaX = `R${indiceApoyo}_x = ${nodo.reaccion.x.toFixed(1)} kN`;
+            const anchoX = (ctx.measureText(etiquetaX) || { width: 130 }).width;
+            let posX = dirX > 0 ? inicioX - 5 - anchoX : inicioX + 5;
+            posX = Math.max(4, Math.min(posX, canvas.width - anchoX - 4));
+            ctx.textAlign = 'left';
+            ctx.fillText(etiquetaX, posX, nodo.y - 12);
         }
 
         // Componente vertical (VERDE)
@@ -944,9 +947,12 @@ function pintarFlechasReaccionCanvas() {
             ctx.closePath();
             ctx.fill();
             ctx.font = 'bold 12px Courier New';
-            ctx.textAlign = 'center';
             ctx.fillStyle = '#2ecc71';
-            ctx.fillText(`R${indiceApoyo}_y = ${nodo.reaccion.y.toFixed(1)} kN`, nodo.x, inicioY + (dirY > 0 ? 15 : -10));
+            const etiquetaY = `R${indiceApoyo}_y = ${nodo.reaccion.y.toFixed(1)} kN`;
+            const anchoY = (ctx.measureText(etiquetaY) || { width: 130 }).width;
+            const posY = Math.max(4, Math.min(nodo.x - anchoY / 2, canvas.width - anchoY - 4));
+            ctx.textAlign = 'left';
+            ctx.fillText(etiquetaY, posY, inicioY + (dirY > 0 ? 15 : -10));
         }
 
         // Componente de momento (NARANJA) - solo si existe
@@ -2043,7 +2049,6 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 fx: fp.magnitud * Math.cos(ang), fy: -fp.magnitud * Math.sin(ang),
                 x: (fp.x - refApoyo.x) / GRID_SIZE, y: -(fp.y - refApoyo.y) / GRID_SIZE,
                 etiqueta: `P = ${fmt(fp.magnitud)} kN` });
-            notas.push(`Carga puntual P = ${fmt(fp.magnitud)} kN.`);
         });
         // Distribuidas contiguas iguales: una sola resultante q·L
         const fusionadas = [];
@@ -2068,10 +2073,8 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             terminos.push({ id: null,
                 fx: R * Math.cos(ang), fy: -R * Math.sin(ang),
                 x: (xc - refApoyo.x) / GRID_SIZE, y: -(yc - refApoyo.y) / GRID_SIZE,
+                qDist: fd.q1 === fd.q2 ? fd.q1 : null, lDist: L,
                 etiqueta: `R<sub>q</sub> = ${fmt(R)} kN` });
-            notas.push(fd.q1 === fd.q2
-                ? `Resultante de la carga repartida: R<sub>q</sub> = q · L = ${fmt(fd.q1)} · ${fmt(L)} = <strong>${fmt(R)} kN</strong>, aplicada en el centro, a L/2 = ${fmt(L / 2)} m de cada extremo del tramo cargado.`
-                : `Resultante trapezoidal: R<sub>q</sub> = (q<sub>1</sub> + q<sub>2</sub>)/2 · L = (${fmt(fd.q1)} + ${fmt(fd.q2)})/2 · ${fmt(L)} = <strong>${fmt(R)} kN</strong>, a ${fmt(frac * L)} m del inicio.`);
         });
         // Barra inclinada biarticulada sin cargas: angulo y resultante
         if (sub.barras.length === 1 && cargas.puntuales.length === 0 &&
@@ -2085,7 +2088,7 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             }
         }
         const puntos = nodosUnicos.map(n => ({ ...P(n), nodo: n }));
-        return { sub, terminos, notas, puntos };
+        return { sub, terminos, notas, puntos, cargas, fusionadas };
     });
 
     const conocidos = new Map();
@@ -2097,13 +2100,14 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
         let constante = 0;
         const partes = [];
         const textoMomento = (t, fx, fy, v) => {
-            if (tipo !== 'M' || t.esMomento) return fmt(v);
+            if (tipo !== 'M' || t.esMomento) return fmt(Math.abs(v));
             const dx = t.x - centro.x, dy = t.y - centro.y;
+            if (t.qDist) return `(${fmt(t.qDist)} · ${fmt(t.lDist)} · ${fmt(Math.abs(dx))})`;
             if (Math.abs(fx) < 1e-9 && Math.abs(fy) > 1e-9)
-                return `(${fmt(fy)} · ${fmt(dx)})`;
+                return `(${fmt(Math.abs(fy))} · ${fmt(Math.abs(dx))})`;
             if (Math.abs(fy) < 1e-9 && Math.abs(fx) > 1e-9)
-                return `(− ${fmt(fx)} · ${fmt(dy)})`;
-            return fmt(v);
+                return `(${fmt(Math.abs(fx))} · ${fmt(Math.abs(dy))})`;
+            return fmt(Math.abs(v));
         };
         tramo.terminos.forEach(t => {
             let coef = 0, valor = 0;
@@ -2138,19 +2142,47 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
         return { coefs, constante, partes };
     };
 
-    const unirPartes = (partes) => {
-        const textos = partes.map(p => {
-            if (p.incognita !== undefined) {
-                const sim = incognitas[p.incognita].simbolo;
-                if (Math.abs(p.coef - 1) < 1e-9) return sim;
-                if (Math.abs(p.coef + 1) < 1e-9) return `− ${sim}`;
-                return p.coef < 0 ? `− ${sim} · ${fmt(Math.abs(p.coef))}`
-                    : `${sim} · ${fmt(p.coef)}`;
-            }
-            return p.texto;
+    const ecuacionTexto = (ec, id, coef) => {
+        const sim = incognitas[id].simbolo;
+        const ladoIncognita = Math.abs(Math.abs(coef) - 1) < 1e-9
+            ? sim : `${sim} · ${fmt(Math.abs(coef))}`;
+        const conocidosTxt = ec.partes
+            .filter(parte => parte.incognita === undefined)
+            .map(parte => ({ texto: parte.texto, valor: -Math.sign(coef) * parte.valor }))
+            .filter(parte => Math.abs(parte.valor) > 1e-9);
+        let ladoConocido = conocidosTxt.length ? "" : "0";
+        conocidosTxt.forEach((parte, i) => {
+            if (i === 0) ladoConocido = (parte.valor < 0 ? "− " : "") + parte.texto;
+            else ladoConocido += (parte.valor < 0 ? " − " : " + ") + parte.texto;
         });
-        return textos.join(' + ').replace(/\+ −/g, '− ').replace(/\+ -/g, '− ');
+        return coef < 0 ? `${ladoConocido} = ${ladoIncognita}`
+            : `${ladoIncognita} = ${ladoConocido}`;
     };
+
+    // Tramo biapoyado con q uniforme: formula directa, sin mas pasos
+    tramos.forEach((tramo, i) => {
+        const ys = tramo.puntos.map(pt => pt.y);
+        const horizontal = Math.max(...ys) - Math.min(...ys) < 0.01;
+        const verticales = tramo.terminos.filter(t => t.id !== null && t.id !== undefined && Math.abs(t.dy) > 0.5);
+        const fd = tramo.fusionadas.length === 1 ? tramo.fusionadas[0] : null;
+        if (!horizontal || verticales.length !== 2 || !fd ||
+            fd.q1 !== fd.q2 || tramo.cargas.puntuales.length) return;
+        const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
+        const span = Math.max(...tramo.puntos.map(pt => pt.x)) - Math.min(...tramo.puntos.map(pt => pt.x));
+        if (Math.abs(L - span) > 0.01) return;
+        const valor = fd.q1 * L / 2;
+        verticales.forEach(t => conocidos.set(t.id, valor / Math.sign(t.dy)));
+        tramo.terminos.filter(t => t.id !== null && t.id !== undefined &&
+            Math.abs(t.dx) > 0.5 && incognitas[t.id].simbolo.startsWith('F'))
+            .forEach(t => conocidos.set(t.id, 0));
+        numPaso++;
+        pasos.push({ tramo: i, html: `
+            <div class="paso-texto">
+                <strong>Paso ${numPaso} · ΣF<sub>y</sub> = 0</strong> (tramo biapoyado con carga repartida uniforme, las dos reacciones verticales son iguales)<br>
+                ${verticales.map(t => incognitas[t.id].simbolo).join(' = ')} = q · L / 2 = (${fmt(fd.q1)} · ${fmt(L)}) / 2
+                &nbsp;→&nbsp; <span class="resaltado-amarillo">${fmt(valor)} kN</span>
+            </div>` });
+    });
 
     let progreso = true;
     while (conocidos.size < incognitas.length && progreso) {
@@ -2159,9 +2191,9 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             const tramo = tramos[i];
             const centros = [...tramo.puntos].sort((a, b) => b.x - a.x);
             const candidatas = [
-                ...centros.map(c => ({ tipo: 'M', centro: c })),
                 { tipo: 'Fy', centro: null },
-                { tipo: 'Fx', centro: null }
+                { tipo: 'Fx', centro: null },
+                ...centros.map(c => ({ tipo: 'M', centro: c }))
             ];
             for (const cand of candidatas) {
                 const ec = ecuacion(tramo, cand.tipo, cand.centro || { x: 0, y: 0 });
@@ -2171,15 +2203,28 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 const [id, coef] = pendientes[0];
                 const valor = -ec.constante / coef;
                 conocidos.set(id, valor);
-                numPaso++;
                 const inc = incognitas[id];
-                const nombreEc = cand.tipo === 'M'
-                    ? `ΣM = 0 tomando momentos respecto al punto (${fmt(cand.centro.x)}, ${fmt(cand.centro.y)}) m`
-                    : (cand.tipo === 'Fy' ? 'ΣF<sub>y</sub> = 0' : 'ΣF<sub>x</sub> = 0');
+                if (Math.abs(valor) < 1e-9 && inc.simbolo.startsWith('F')) {
+                    progreso = true;
+                    break;
+                }
+                numPaso++;
+                let nombreEc;
+                if (cand.tipo === 'M') {
+                    const nodoC = cand.centro.nodo;
+                    const conC = conexiones.find(con =>
+                        Math.hypot(con.punto.x - cand.centro.x, con.punto.y - cand.centro.y) < 0.01);
+                    nombreEc = nodoC && nodoC.apoyo
+                        ? `ΣM = 0 tomando momentos respecto al apoyo ${numApoyo.get(nodoC)}`
+                        : (conC ? `ΣM = 0 tomando momentos respecto a la rótula ${conC.letra}`
+                            : `ΣM = 0 tomando momentos respecto al punto (${fmt(cand.centro.x)}, ${fmt(cand.centro.y)}) m`);
+                } else {
+                    nombreEc = cand.tipo === 'Fy' ? 'ΣF<sub>y</sub> = 0' : 'ΣF<sub>x</sub> = 0';
+                }
                 pasos.push({ tramo: i, html: `
                     <div class="paso-texto">
                         <strong>Paso ${numPaso} · ${nombreEc}</strong><br>
-                        ${unirPartes(ec.partes)} = 0
+                        ${ecuacionTexto(ec, id, coef)}
                         &nbsp;→&nbsp; <span class="resaltado-amarillo">${inc.simbolo} = ${fmt(valor)} ${inc.unidad}</span>
                     </div>` });
                 progreso = true;
@@ -2189,9 +2234,7 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
     }
     if (conocidos.size < incognitas.length) return null;
 
-    const definiciones = conexiones.map(con =>
-        `${con.esRotula ? 'Rótula' : 'Corte'} ${con.letra} en (${fmt(con.punto.x)}, ${fmt(con.punto.y)}) m, entre los tramos ${con.a.tramo + 1} y ${con.b.tramo + 1}: F<sub>x,${con.letra}</sub> y F<sub>y,${con.letra}</sub> son las fuerzas que un tramo ejerce sobre el otro (en el vecino van cambiadas de signo).`).join('<br>');
-    let html = definiciones ? `<div class="paso-texto">${definiciones}</div>` : "";
+    let html = "";
     let tramoActual = -1;
     const tramosVistos = new Set();
     pasos.forEach(paso => {
