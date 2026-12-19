@@ -450,6 +450,7 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('17 informe tramo 3', contiene('Tramo 3'), 1);
     cerca('17 informe fuerza rotula 22,5', contiene('Fy = 22.50 kN'), 1);
     cerca('17 informe q continua 12 m', contiene('entre (0.00, 0.00) y (12.00, 0.00)'), 1);
+    cerca('17 informe sin corte mal rotulado', contiene('Corte en'), 0);
     cerca('17 informe equilibrios tramo',
         (rep.match(/Equilibrio del tramo/g) || []).length, 3);
 }

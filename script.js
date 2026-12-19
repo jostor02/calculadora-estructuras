@@ -1934,7 +1934,10 @@ function fuerzasEnCortes(sub, globalBarras, datosDiagramas) {
                 Fx: local[0] * ex[0] + local[1] * ey[0],
                 Fy: local[0] * ex[1] + local[1] * ey[1],
                 M: ext.esInicio ? -pt.M : pt.M,
-                esRotula: ext.rotulada
+                // Es rotula si este lado esta articulado o si al otro
+                // lado del nudo hay una articulacion (momento cero)
+                esRotula: ext.rotulada ||
+                    (conectaFuera && Math.abs(pt.M) < 1e-6)
             });
         });
     });
