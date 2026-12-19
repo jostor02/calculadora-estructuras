@@ -3416,7 +3416,7 @@ function borrarTodo() {
 
 let borrarTodoArmado = false;
 document.getElementById('btn-borrar-todo').addEventListener('click', (event) => {
-    const boton = event.currentTarget || document.getElementById('btn-borrar-todo');
+    const boton = (event && event.currentTarget) || document.getElementById('btn-borrar-todo');
     if (!borrarTodoArmado) {
         borrarTodoArmado = true;
         boton.textContent = '⚠️ ¿Seguro? Pulsa otra vez';
