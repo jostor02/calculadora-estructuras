@@ -319,7 +319,11 @@ function guardarCambiosElemento() {
 
 // --- FUNCIONES AUXILIARES (sin cambios) ---
 function obtenerPuntoEnBarra(px, py) {
-    let threshold = 12;
+    // La barra MAS CERCANA al clic, no la primera que pase el umbral:
+    // en una esquina (viga + barra inclinada) ambas estan cerca y hay
+    // que quedarse con la que el usuario esta senalando.
+    let threshold = 14;
+    let mejor = null;
     for (let b of barras) {
         let x1 = b.n1.x, y1 = b.n1.y, x2 = b.n2.x, y2 = b.n2.y;
         let l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
@@ -327,11 +331,12 @@ function obtenerPuntoEnBarra(px, py) {
         let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
         t = Math.max(0, Math.min(1, t));
         let projX = x1 + t * (x2 - x1), projY = y1 + t * (y2 - y1);
-        if (Math.sqrt((px - projX) ** 2 + (py - projY) ** 2) < threshold) {
-            return { barra: b, x: projX, y: projY, t: t };
+        let dist = Math.sqrt((px - projX) ** 2 + (py - projY) ** 2);
+        if (dist < threshold && (!mejor || dist < mejor.dist)) {
+            mejor = { barra: b, x: projX, y: projY, t: t, dist: dist };
         }
     }
-    return null;
+    return mejor;
 }
 
 function buscarElementoCercano(x, y) {
@@ -516,7 +521,7 @@ canvas.addEventListener('click', function (event) {
 
     // Herramienta SEPARADOR (solo visual, para el despiece del informe)
     if (herramientaActual === 'separador') {
-        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY) || obtenerPuntoEnBarra(x, y);
         if (pt && pt.t > 0.02 && pt.t < 0.98) {
             let existente = separadores.find(s =>
                 s.barra === pt.barra && Math.abs(s.x - pt.x) < 10 && Math.abs(s.y - pt.y) < 10
@@ -553,7 +558,7 @@ canvas.addEventListener('click', function (event) {
     }
 
     if (herramientaActual === 'fuerza-puntual') {
-        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY) || obtenerPuntoEnBarra(x, y);
         if (pt) {
             // La carga queda sobre la barra (proyección), no en el punto
             // de la rejilla si la barra es inclinada.
@@ -564,7 +569,7 @@ canvas.addEventListener('click', function (event) {
     }
 
     if (herramientaActual === 'fuerza-distribuida') {
-        let pt = obtenerPuntoEnBarra(snappedX, snappedY);
+        let pt = obtenerPuntoEnBarra(snappedX, snappedY) || obtenerPuntoEnBarra(x, y);
         if (pt) {
             if (!puntoInicioDistribuida) {
                 puntoInicioDistribuida = pt;
@@ -1982,7 +1987,9 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
                         ctx.fillStyle = color;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'bottom';
-                        if (Math.abs(valores[idxMax]) > 0.01) ctx.fillText(valores[idxMax].toFixed(1), cxMax, cyMax - 3);
+                        const etqX = (cx) => Math.max(26, Math.min(w - 26, cx));
+                        const etqY = (cy) => Math.max(14, Math.min(h - 6, cy));
+                        if (Math.abs(valores[idxMax]) > 0.01) ctx.fillText(valores[idxMax].toFixed(1), etqX(cxMax), etqY(cyMax - 3));
 
                         const tMin = puntos[idxMin].x / d.longitud;
                         const pxMin = x1 + tMin * dx;
@@ -1991,7 +1998,7 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
                         const cxMin = pxMin + dMin * nx;
                         const cyMin = pyMin + dMin * ny;
                         ctx.textBaseline = 'top';
-                        if (Math.abs(valores[idxMin]) > 0.01 && idxMin !== idxMax) ctx.fillText(valores[idxMin].toFixed(1), cxMin, cyMin + 3);
+                        if (Math.abs(valores[idxMin]) > 0.01 && idxMin !== idxMax) ctx.fillText(valores[idxMin].toFixed(1), etqX(cxMin), etqY(cyMin + 14));
                         ctx.restore();
 
                         // Etiqueta del tipo (N, V, M) al inicio de la barra

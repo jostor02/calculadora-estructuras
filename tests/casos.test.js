@@ -251,5 +251,37 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('11 R_movil Rx=Ry', b.reaccion.x - b.reaccion.y, 0, 1e-6);
 }
 
+// 12. Ejercicio tipo Gerber con barra inclinada biarticulada:
+//     1 movil, rotula en 2 (x=4.5), apoyo fijo en 3 (x=6), rotula en 4
+//     (x=12) con P=50, barra inclinada 4-5 (2 m horizontal, 4 m vertical)
+//     biarticulada hasta apoyo fijo en 5. q=10 de 1 a 4.
+//     A mano: tramo 1-2 biapoyado de 4.5 -> R1=22.5 y 22.5 sobre el
+//     tramo principal; momentos en 3 dan componente vertical de la
+//     inclinada 72.5 y R3y=75; inclinada a compresion
+//     N = -72.5*sqrt(20)/4 = -81.05; R3x=36.25, R5=(-36.25, 72.5).
+{
+    const n1 = nodo(0, 4, 'movil');
+    const n2 = nodo(4.5, 4);
+    const n3 = nodo(6, 4, 'fijo');
+    const n4 = nodo(12, 4);
+    const n5 = nodo(14, 0, 'fijo');
+    const b12 = barra(n1, n2, { rotulaN2: true });
+    const b23 = barra(n2, n3);
+    const b34 = barra(n3, n4);
+    const b45 = barra(n4, n5, { rotulaN1: true, rotulaN2: true });
+    const datos = montar([n1, n2, n3, n4, n5], [b12, b23, b34, b45],
+        [puntual(b34, 12, 4, 50)],
+        [distribuida(b12, 0, 1, 10, 10), distribuida(b23, 0, 1, 10, 10),
+         distribuida(b34, 0, 1, 10, 10)]);
+    cerca('12 R1y', n1.reaccion.y, 22.5, 1e-6);
+    cerca('12 R3x', n3.reaccion.x, 36.25, 1e-6);
+    cerca('12 R3y', n3.reaccion.y, 75, 1e-6);
+    cerca('12 R5x', n5.reaccion.x, -36.25, 1e-6);
+    cerca('12 R5y', n5.reaccion.y, 72.5, 1e-6);
+    cerca('12 N inclinada', datos[3].puntos[0].N, -72.5 * Math.sqrt(20) / 4, 1e-6);
+    cerca('12 M en rotula 2', puntoEn(datos, 0, 4.5).M, 0, 1e-6);
+    cerca('12 M en 4', puntoEn(datos, 2, 6).M, 0, 1e-6);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
