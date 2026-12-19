@@ -3083,6 +3083,16 @@ function calcularGHTDibujo() {
         moviles ? `${moviles} móvil(es) ×1` : null,
         (bielasExteriores + bielasBarra) ? `${bielasExteriores + bielasBarra} biela(s) ×1` : null
     ].filter(Boolean).join(' + ') || 'sin apoyos';
+    // Aviso: barra articulada en un extremo y apoyada en el otro sin
+    // rotula en el apoyo: en clase esa barra suele ir articulada en
+    // ambos extremos y cuenta como biela.
+    const candidatasBiela = barras.filter(b => !b.esCable && !esBielaBarra(b)
+        && (b.rotulaN1 !== b.rotulaN2)
+        && ((b.rotulaN1 && b.n2.apoyo === 'fijo') || (b.rotulaN2 && b.n1.apoyo === 'fijo'))
+        && !barrasReales.some(o => o !== b && (o.n1 === (b.rotulaN1 ? b.n2 : b.n1) || o.n2 === (b.rotulaN1 ? b.n2 : b.n1))));
+    const avisoBiela = candidatasBiela.length
+        ? `<div class="ght-veredicto hiperestatica">💡 Hay una barra articulada en un extremo y apoyada en el otro sin rótula en el apoyo. Si en el enunciado va articulada en ambos extremos, ponle la rótula también en el apoyo: contará como biela (1 coacción), como en la solución del profesor.</div>`
+        : '';
     const destino = document.getElementById('ght-resultado-dibujo');
     if (destino) {
         destino.innerHTML = `
@@ -3102,7 +3112,7 @@ function calcularGHTDibujo() {
                 GHT = GHE + GHI = (${signo(GHE)}) + (${signo(GHI)}) =
                 <span class="resaltado-amarillo">GHT = ${signo(GHT)}</span>
             </div>
-            <div class="ght-veredicto ${clase}">${veredicto}</div>`;
+            <div class="ght-veredicto ${clase}">${veredicto}</div>${avisoBiela}`;
         if (destino.scrollIntoView) destino.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     return { CE, GHE, CI, GLI, GHI, GHT, solidos, articuladas };
