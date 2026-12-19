@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Calculadora de Estructuras</title>
     <!-- Enlace al archivo de estilos -->
-    <link rel="stylesheet" href="style.css?v=22">
+    <link rel="stylesheet" href="style.css?v=23">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <meta name="theme-color" content="#2c3e50">
@@ -135,7 +135,7 @@
         <div class="barra-herramientas">
             <h2>Herramientas</h2>
             <p id="ayuda-herramienta" style="font-size:0.82rem;color:#bdc3c7;margin:0;line-height:1.35;">Haz clic en un elemento para verlo o editarlo.</p>
-            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 22</p>
+            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 23</p>
             
             <div class="grupo-herramientas">
                 <button class="btn-herramienta activo" id="btn-seleccionar">🖱️ Seleccionar</button>
@@ -213,6 +213,11 @@
                 <label>Carga q2 (kN/m):</label>
                 <input type="number" id="inp-fd-q2" value="5">
             </div>
+            <div class="modal-grupo">
+                <label>Vertical, por metro horizontal:</label>
+                <input type="checkbox" id="inp-fd-proyeccion">
+            </div>
+            <p style="font-size:12px;color:#7f8c8d;margin:4px 0;">Marca esto si la q va recta horizontal sobre una barra inclinada, como la carga de cubierta del examen: q por cada metro de proyección horizontal, no por metro de barra.</p>
             <div class="modal-botones">
                 <button class="btn-modal btn-cancelar" onclick="cerrarModal('modal-fuerza-distribuida')">Cancelar</button>
                 <button class="btn-modal btn-aceptar" id="btn-aceptar-fd">Aceptar</button>
@@ -235,8 +240,8 @@
 
     <!-- SCRIPTS -->
     <!-- Es fundamental que math.js cargue ANTES que script.js -->
-    <script src="math.js?v=22"></script>
-    <script src="script.js?v=22"></script>
+    <script src="math.js?v=23"></script>
+    <script src="script.js?v=23"></script>
 
 </body>
 </html>

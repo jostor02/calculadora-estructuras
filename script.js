@@ -114,6 +114,7 @@ document.getElementById('btn-aceptar-fp').addEventListener('click', () => {
 document.getElementById('btn-aceptar-fd').addEventListener('click', () => {
     let q1 = parseFloat(document.getElementById('inp-fd-q1').value);
     let q2 = parseFloat(document.getElementById('inp-fd-q2').value);
+    const proyeccionHorizontal = !!document.getElementById('inp-fd-proyeccion').checked;
     if (!isNaN(q1) && !isNaN(q2) && pendienteFuerzaDistribuida) {
         // Una carga puede atravesar varias barras: se crea un tramo de
         // distribuida por barra, con q interpolada entre q1 (primer clic)
@@ -124,7 +125,8 @@ document.getElementById('btn-aceptar-fd').addEventListener('click', () => {
                 p1: seg.p1,
                 p2: seg.p2,
                 q1: q1 + (q2 - q1) * seg.frac1,
-                q2: q1 + (q2 - q1) * seg.frac2
+                q2: q1 + (q2 - q1) * seg.frac2,
+                proyeccionHorizontal
             });
         });
     }
@@ -895,18 +897,30 @@ function dibujarFuerzas() {
         ctx.strokeStyle = esSeleccionada ? '#d35400' : '#8e44ad';
         ctx.lineWidth = esSeleccionada ? 3 : 2;
         ctx.beginPath();
-        ctx.moveTo(f.p1.x, f.p1.y);
-        ctx.lineTo(f.p2.x, f.p2.y);
-        ctx.lineTo(f.p2.x + nx * h2, f.p2.y + ny * h2);
-        ctx.lineTo(f.p1.x + nx * h1, f.p1.y + ny * h1);
+        if (f.proyeccionHorizontal) {
+            // La q se dibuja recta horizontal, como en el enunciado,
+            // aunque debajo la barra vaya inclinada.
+            const yTop = Math.min(f.p1.y, f.p2.y) - Math.max(h1, h2);
+            ctx.moveTo(f.p1.x, f.p1.y);
+            ctx.lineTo(f.p2.x, f.p2.y);
+            ctx.lineTo(f.p2.x, yTop);
+            ctx.lineTo(f.p1.x, yTop);
+        } else {
+            ctx.moveTo(f.p1.x, f.p1.y);
+            ctx.lineTo(f.p2.x, f.p2.y);
+            ctx.lineTo(f.p2.x + nx * h2, f.p2.y + ny * h2);
+            ctx.lineTo(f.p1.x + nx * h1, f.p1.y + ny * h1);
+        }
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = esSeleccionada ? '#d35400' : '#8e44ad';
         ctx.font = 'bold 12px Arial';
         ctx.textAlign = 'center';
-        let midX = (f.p1.x + f.p2.x) / 2 + nx * ((h1 + h2) / 2 + 15);
-        let midY = (f.p1.y + f.p2.y) / 2 + ny * ((h1 + h2) / 2 + 15);
+        let midX = (f.p1.x + f.p2.x) / 2 + (f.proyeccionHorizontal ? 0 : nx * ((h1 + h2) / 2 + 15));
+        let midY = f.proyeccionHorizontal
+            ? Math.min(f.p1.y, f.p2.y) - Math.max(h1, h2) - 8
+            : (f.p1.y + f.p2.y) / 2 + ny * ((h1 + h2) / 2 + 15);
         ctx.fillText(f.q1 === f.q2 ? `q = ${f.q1} kN/m` : `${f.q1} a ${f.q2} kN/m`, midX, midY);
         ctx.restore();
     });
@@ -1368,7 +1382,17 @@ function cargasLocalesBarra(barra) {
     fuerzasDistribuidas.filter(fd => fd.barra === barra).forEach(fd => {
         let t1 = fd.p1.t, t2 = fd.p2.t, q1 = fd.q1, q2 = fd.q2;
         if (t2 < t1) { [t1, t2] = [t2, t1]; [q1, q2] = [q2, q1]; }
-        cargas.push({ tipo: 'distribuida', t1, t2, q1, q2 });
+        if (fd.proyeccionHorizontal) {
+            // q vertical por metro horizontal: por metro de barra vale
+            // q·|cos| y se descompone en los ejes locales.
+            const { c, s: seno } = geometriaBarra(barra);
+            const factor = Math.abs(c);
+            cargas.push({ tipo: 'distribuida', t1, t2, q1, q2,
+                qx1: -q1 * factor * seno, qx2: -q2 * factor * seno,
+                qy1: -q1 * factor * c, qy2: -q2 * factor * c });
+        } else {
+            cargas.push({ tipo: 'distribuida', t1, t2, q1, q2 });
+        }
     });
     return cargas;
 }
@@ -1812,15 +1836,16 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
     distribuidasFusionadas.forEach((fd, idx) => {
         const anguloBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
         const anguloFuerza = anguloBarra + Math.PI / 2;
-        const longitudCarga = Math.sqrt((fd.p2.x - fd.p1.x) ** 2 + (fd.p2.y - fd.p1.y) ** 2) / GRID_SIZE;
+        const resDist = resultanteDistribuida(fd);
+        const longitudCarga = resDist.L;
         if (longitudCarga <= 0) return;
-        const resultante = (fd.q1 + fd.q2) / 2 * longitudCarga;
+        const resultante = resDist.R;
         const sumaQ = fd.q1 + fd.q2;
         const fraccion = sumaQ !== 0 ? (fd.q1 + 2 * fd.q2) / (3 * sumaQ) : 0.5;
         const xC = fd.p1.x + fraccion * (fd.p2.x - fd.p1.x);
         const yC = fd.p1.y + fraccion * (fd.p2.y - fd.p1.y);
-        let Fx = resultante * Math.cos(anguloFuerza);
-        let Fy = -resultante * Math.sin(anguloFuerza);
+        let Fx = resDist.fx;
+        let Fy = resDist.fy;
         if (Math.abs(Fx) < 1e-9) Fx = 0;
         if (Math.abs(Fy) < 1e-9) Fy = 0;
         sumaFx += Fx;
@@ -2134,16 +2159,15 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 } else fusionadas.push({ ...fd });
             });
         fusionadas.forEach(fd => {
-            const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
+            const resDist = resultanteDistribuida(fd);
+            const L = resDist.L;
             if (L <= 0) return;
-            const R = (fd.q1 + fd.q2) / 2 * L;
+            const R = resDist.R;
             const frac = (fd.q1 + fd.q2) !== 0 ? (fd.q1 + 2 * fd.q2) / (3 * (fd.q1 + fd.q2)) : 0.5;
-            const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
-            const ang = angBarra + Math.PI / 2;
             const xc = fd.p1.x + frac * (fd.p2.x - fd.p1.x);
             const yc = fd.p1.y + frac * (fd.p2.y - fd.p1.y);
             terminos.push({ id: null,
-                fx: R * Math.cos(ang), fy: -R * Math.sin(ang),
+                fx: resDist.fx, fy: resDist.fy,
                 x: (xc - refApoyo.x) / GRID_SIZE, y: -(yc - refApoyo.y) / GRID_SIZE,
                 qDist: fd.q1 === fd.q2 ? fd.q1 : null, lDist: L,
                 etiqueta: `R<sub>q</sub> = ${fmt(R)} kN` });
@@ -2151,7 +2175,7 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
         fusionadas.forEach(fd => {
             const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
             const inclinada = Math.abs(fd.p2.y - fd.p1.y) > 1 && Math.abs(fd.p2.x - fd.p1.x) > 1;
-            if (!inclinada || fd.q1 !== fd.q2 || L <= 0) return;
+            if (!inclinada || fd.proyeccionHorizontal || fd.q1 !== fd.q2 || L <= 0) return;
             const R = fd.q1 * L;
             const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
             const ang = angBarra + Math.PI / 2;
@@ -2451,12 +2475,9 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
             cargaFy += -fp.magnitud * Math.sin(ang);
         });
         fuerzasDistribuidas.forEach(fd => {
-            const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
-            const R = (fd.q1 + fd.q2) / 2 * L;
-            const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
-            const ang = angBarra + Math.PI / 2;
-            cargaFx += R * Math.cos(ang);
-            cargaFy += -R * Math.sin(ang);
+            const resDist = resultanteDistribuida(fd);
+            cargaFx += resDist.fx;
+            cargaFy += resDist.fy;
         });
         return `
             <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
@@ -3280,3 +3301,21 @@ canvas.addEventListener('mousemove', function (event) {
         y: (event.clientY - rect.top) * escalaY };
     if (nodoSeleccionado) dibujar();
 });
+
+// Resultante de una distribuida: si es por proyeccion horizontal, vale
+// q por la longitud horizontal y va vertical; si no, q por la longitud
+// de barra y va perpendicular a ella.
+function resultanteDistribuida(fd) {
+    const dxm = (fd.p2.x - fd.p1.x) / GRID_SIZE;
+    const dym = (fd.p2.y - fd.p1.y) / GRID_SIZE;
+    if (fd.proyeccionHorizontal) {
+        const L = Math.abs(dxm);
+        const R = (fd.q1 + fd.q2) / 2 * L;
+        return { R, fx: 0, fy: -R, L };
+    }
+    const L = Math.hypot(dxm, dym);
+    const R = (fd.q1 + fd.q2) / 2 * L;
+    const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
+    const ang = angBarra + Math.PI / 2;
+    return { R, fx: R * Math.cos(ang), fy: -R * Math.sin(ang), L };
+}

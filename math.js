@@ -1350,15 +1350,21 @@ function vectorCargasEquivalentesLocales(L, cargas) {
                 { xi: 0.5, peso: 8 / 18 },
                 { xi: 0.5 + Math.sqrt(3 / 5) / 2, peso: 5 / 18 }
             ];
+            const qxEn = (t) => (carga.qx1 || 0) + ((carga.qx2 || 0) - (carga.qx1 || 0)) * ((t - t1) / (t2 - t1));
+            const qyEn = (t) => carga.qy1 !== undefined
+                ? carga.qy1 + (carga.qy2 - carga.qy1) * ((t - t1) / (t2 - t1))
+                : -qEn(t); // q positiva actúa en -y local
             gauss.forEach(g => {
                 const t = t1 + g.xi * (t2 - t1);
-                const w = -qEn(t); // q positiva actúa en -y local
                 const N = formasFlexion(t);
-                const factor = w * g.peso * (t2 - t1) * L;
-                F[1] += factor * N[0];
-                F[2] += factor * N[1];
-                F[4] += factor * N[2];
-                F[5] += factor * N[3];
+                const factorY = qyEn(t) * g.peso * (t2 - t1) * L;
+                F[1] += factorY * N[0];
+                F[2] += factorY * N[1];
+                F[4] += factorY * N[2];
+                F[5] += factorY * N[3];
+                const factorX = qxEn(t) * g.peso * (t2 - t1) * L;
+                F[0] += factorX * (1 - t);
+                F[3] += factorX * t;
             });
         }
     });
@@ -1427,9 +1433,14 @@ function esfuerzosEnBarra(q, L, cargas, x, lado = 1) {
             const h = x - x1;
             // ∫q ds y ∫q(s)·(x-s) ds sobre la parte cargada ya recorrida.
             // Para x > x2 la carga sigue contando entera: no desaparece.
-            V -= carga.q1 * u + alpha * u * u / 2;
-            M -= carga.q1 * (h * u - u * u / 2) +
-                 alpha * (h * u * u / 2 - u * u * u / 3);
+            const qy1 = carga.qy1 !== undefined ? carga.qy1 : -carga.q1;
+            const qy2 = carga.qy2 !== undefined ? carga.qy2 : -carga.q2;
+            const alphaY = (qy2 - qy1) / d;
+            V += qy1 * u + alphaY * u * u / 2;
+            M += qy1 * (h * u - u * u / 2) +
+                 alphaY * (h * u * u / 2 - u * u * u / 3);
+            const qx1 = carga.qx1 || 0, qx2 = carga.qx2 || 0;
+            N -= qx1 * u + (qx2 - qx1) / d * u * u / 2;
         }
     });
     return { x, N, V, M };

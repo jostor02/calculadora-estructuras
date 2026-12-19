@@ -653,5 +653,25 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('27 V2 profesor', rep.includes('402.27') ? 1 : 0, 1);
 }
 
+// 28. Ejercicio 2 como en el examen: sin viga a la izquierda, q recta
+// horizontal por metro de proyeccion sobre la diagonal y la viga.
+{
+    const n1 = nodo(0, 0, 'fijo'), n2 = nodo(11, 0, 'fijo'), n3 = nodo(8, 6),
+          n4 = nodo(11, 6);
+    const diag = barra(n1, n3), viga = barra(n3, n4),
+          pata = barra(n3, n2, { rotulaN1: true });
+    const qDiag = distribuida(diag, 0, 1, 50, 50); qDiag.proyeccionHorizontal = true;
+    const qViga = distribuida(viga, 0, 1, 50, 50); qViga.proyeccionHorizontal = true;
+    sandbox.__reporte = '';
+    montar([n1, n2, n3, n4], [diag, viga, pata],
+        [puntual(viga, 11, 6, 100), puntual(viga, 11, 6, 50, -90)],
+        [qDiag, qViga]);
+    const rep = sandbox.__reporte.replace(/,/g, '.');
+    cerca('28 H1 profesor', rep.includes('151.14') ? 1 : 0, 1);
+    cerca('28 V1 profesor', rep.includes('247.73') || rep.includes('247.72') ? 1 : 0, 1);
+    cerca('28 H2 profesor', rep.includes('201.14') ? 1 : 0, 1);
+    cerca('28 V2 profesor', rep.includes('402.27') ? 1 : 0, 1);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
