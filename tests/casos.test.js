@@ -671,6 +671,7 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('28 V1 profesor', rep.includes('247.73') || rep.includes('247.72') ? 1 : 0, 1);
     cerca('28 H2 profesor', rep.includes('201.14') ? 1 : 0, 1);
     cerca('28 V2 profesor', rep.includes('402.27') ? 1 : 0, 1);
+    cerca('28 despiece sin aviso', rep.includes('300.000') ? 0 : 1, 1);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);

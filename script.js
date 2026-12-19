@@ -511,7 +511,8 @@ function dividirBarraEnPunto(barra, x, y, nuevoNodo) {
             p2.t = (tr.hasta - tr.t0) / (tr.t1 - tr.t0);
             nuevasDistribuidas.push({
                 barra: tr.destino, p1, p2,
-                q1: qEn(tr.desde), q2: qEn(tr.hasta)
+                q1: qEn(tr.desde), q2: qEn(tr.hasta),
+                proyeccionHorizontal: fd.proyeccionHorizontal
             });
         });
     });
@@ -2032,19 +2033,45 @@ function fuerzasEnCortes(sub, globalBarras, datosDiagramas) {
             if (!pts.length) return;
             const pt = ext.esInicio ? pts[pts.length - 1] : pts[0];
             const local = ext.esInicio ? [-pt.N, pt.V] : [pt.N, -pt.V];
-            fuerzas.push({
+            const fuerzaExtremo = {
                 x: ext.nodo.x, y: ext.nodo.y,
                 Fx: local[0] * ex[0] + local[1] * ey[0],
                 Fy: local[0] * ex[1] + local[1] * ey[1],
                 M: ext.esInicio ? -pt.M : pt.M,
-                // Es rotula si este lado esta articulado o si al otro
-                // lado del nudo hay una articulacion (momento cero)
                 esRotula: ext.rotulada ||
-                    (conectaFuera && Math.abs(pt.M) < 1e-6)
-            });
+                    (conectaFuera && Math.abs(pt.M) < 1e-6),
+                _nodoReal: nodoReal,
+                _conectaFuera: conectaFuera,
+                _rotulada: ext.rotulada
+            };
+            fuerzas.push(fuerzaExtremo);
         });
     });
-    return fuerzas;
+    // En un nudo donde el tramo tiene varias barras rigidas y fuera
+    // hay otra barra (p. ej. viga continua con pata articulada), la
+    // interaccion es una sola: la contraria a la suma de fuerzas de
+    // extremo de las barras del tramo en ese nudo.
+    const porNodo = new Map();
+    fuerzas.forEach(f => {
+        if (!porNodo.has(f._nodoReal)) porNodo.set(f._nodoReal, []);
+        porNodo.get(f._nodoReal).push(f);
+    });
+    const resultado = [];
+    porNodo.forEach(grupo => {
+        if (grupo.length > 1 && grupo.some(f => f._conectaFuera)
+            && !grupo.some(f => f._rotulada)) {
+            resultado.push({
+                x: grupo[0].x, y: grupo[0].y,
+                Fx: -grupo.reduce((a, f) => a + f.Fx, 0),
+                Fy: -grupo.reduce((a, f) => a + f.Fy, 0),
+                M: -grupo.reduce((a, f) => a + f.M, 0),
+                esRotula: true
+            });
+        } else {
+            grupo.forEach(f => resultado.push(f));
+        }
+    });
+    return resultado;
 }
 
 // ================================================================
