@@ -14,27 +14,35 @@ function ctxStub() {
     });
 }
 function canvasStub() {
+    const listeners = {};
     return {
-        width: 800, height: 600,
+        width: 1200, height: 800,
         getContext: () => ctxStub(),
-        addEventListener: () => {},
+        addEventListener: (ev, fn) => { listeners[ev] = fn; },
         getBoundingClientRect: () => ({ left: 0, top: 0 }),
-        toDataURL: () => 'data:image/png;base64,'
+        toDataURL: () => 'data:image/png;base64,',
+        clic: (x, y) => listeners.click({ clientX: x, clientY: y })
     };
 }
-function elementoStub() {
-    return {
-        addEventListener: () => {},
-        classList: { add: () => {}, remove: () => {} },
-        style: {}, value: '0', checked: false, innerHTML: '', textContent: ''
-    };
+const elementos = {};
+function elementoStub(id) {
+    if (!elementos[id]) {
+        const listeners = {};
+        elementos[id] = {
+            addEventListener: (ev, fn) => { listeners[ev] = fn; },
+            classList: { add: () => {}, remove: () => {} },
+            style: {}, value: '0', checked: false, innerHTML: '', textContent: '',
+            clic: () => listeners.click && listeners.click()
+        };
+    }
+    return elementos[id];
 }
 const lienzo = canvasStub();
 const sandbox = {
     console,
-    alert: (msg) => { throw new Error('alert: ' + msg); },
+    alert: (msg) => { sandbox.__ultimoAlert = msg; },
     document: {
-        getElementById: (id) => (id === 'lienzo' ? lienzo : elementoStub()),
+        getElementById: (id) => (id === 'lienzo' ? lienzo : elementoStub(id)),
         querySelectorAll: () => [],
         createElement: () => canvasStub()
     },
@@ -310,6 +318,78 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('13 R1y', n1.reaccion.y, 22.5, 1e-6);
     cerca('13 R3y', n3.reaccion.y, 75, 1e-6);
     cerca('13 R5y', n5.reaccion.y, 72.5, 1e-6);
+}
+
+// 14. UI completa con clics simulados, como dibuja Jose su ejercicio:
+//     barras 2-8, 8-14, 14-16 inclinada; nodo en 6.5 que parte la viga;
+//     rotula junto a ese nodo y en ambos extremos de la inclinada;
+//     q=10 de 2 a 14 atravesando tres barras; P=50 en la esquina.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    const px = (xm, ym) => [M + xm * G, M + ym * G];
+    const clic = (xm, ym) => lienzo.clic(...px(xm, ym));
+    const boton = (id) => elementos[id].clic();
+
+    boton('btn-barra');
+    clic(2, 3); clic(8, 3);
+    clic(8, 3); clic(14, 3);
+    clic(14, 3); clic(16, 7);
+    cerca('14 barras dibujadas', api.barras.length, 3);
+
+    boton('btn-movil'); clic(2, 3);
+    boton('btn-fijo'); clic(8, 3); clic(16, 7);
+
+    boton('btn-nodo'); clic(6.5, 3);
+    cerca('14 nodo parte la viga', api.barras.length, 4);
+
+    boton('btn-rotula');
+    clic(6.25, 3);            // junto al nodo de la rotula, lado izquierdo
+    clic(14.2, 3.4);          // extremo superior de la inclinada
+    clic(15.8, 6.6);          // extremo inferior de la inclinada
+    const rotulas = api.barras.reduce((n, b) =>
+        n + (b.rotulaN1 ? 1 : 0) + (b.rotulaN2 ? 1 : 0), 0);
+    cerca('14 rotulas puestas', rotulas, 3);
+
+    boton('btn-fuerza-distribuida');
+    clic(2, 3); clic(14, 3);
+    elementoStub('inp-fd-q1').value = '10';
+    elementoStub('inp-fd-q2').value = '10';
+    boton('btn-aceptar-fd');
+    cerca('14 tramos de distribuida', api.fuerzasDistribuidas.length, 3);
+
+    boton('btn-fuerza-puntual');
+    clic(14, 3);
+    elementoStub('inp-fp-mag').value = '50';
+    elementoStub('inp-fp-ang').value = '0';
+    boton('btn-aceptar-fp');
+    cerca('14 puntual puesta', api.fuerzasPuntuales.length, 1);
+
+    boton('btn-calcular-estructura');
+    const en = (xm, ym) => api.nodos.find(n =>
+        Math.abs(n.x - (M + xm * G)) < 1 && Math.abs(n.y - (M + ym * G)) < 1);
+    cerca('14 R1y', en(2, 3).reaccion.y, 22.5, 1e-6);
+    cerca('14 R3x', en(8, 3).reaccion.x, 36.25, 1e-6);
+    cerca('14 R3y', en(8, 3).reaccion.y, 75, 1e-6);
+    cerca('14 R5x', en(16, 7).reaccion.x, -36.25, 1e-6);
+    cerca('14 R5y', en(16, 7).reaccion.y, 72.5, 1e-6);
+}
+
+// 15. Rotula en mitad de barra: no debe liberar ningun extremo y avisa.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    const clic = (xm, ym) => lienzo.clic(M + xm * G, M + ym * G);
+    elementos['btn-barra'].clic();
+    clic(2, 3); clic(8, 3);
+    elementos['btn-rotula'].clic();
+    sandbox.__ultimoAlert = null;
+    clic(5, 3); // mitad de la barra
+    cerca('15 rotula en mitad no libera',
+        (api.barras[0].rotulaN1 ? 1 : 0) + (api.barras[0].rotulaN2 ? 1 : 0), 0);
+    cerca('15 aviso mostrado', sandbox.__ultimoAlert ? 1 : 0, 1);
+    clic(7.75, 3); // junto al extremo derecho
+    cerca('15 rotula junto al extremo', api.barras[0].rotulaN2 ? 1 : 0, 1);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);

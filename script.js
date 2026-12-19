@@ -33,8 +33,23 @@ let pendienteFuerzaPuntual = null;
 let pendienteFuerzaDistribuida = null;
 
 // --- FUNCIONES DE HERRAMIENTAS --- (sin cambios)
+const AYUDA_HERRAMIENTA = {
+    'seleccionar': 'Haz clic en un elemento para verlo o editarlo.',
+    'nodo': 'Haz clic para poner un nodo. Si cae sobre una barra, la parte en dos ahi.',
+    'barra': 'Haz clic en el nodo inicial y luego en el final de la barra.',
+    'cable': 'Haz clic en el nodo inicial y luego en el final del cable.',
+    'rotula': 'Haz clic en la barra JUNTO al extremo que quieres articular (a menos de 1,5 m del nodo). Otro clic ahi la quita.',
+    'separador': 'Haz clic sobre una barra para marcar un corte del despiece. No cambia el calculo.',
+    'fijo': 'Haz clic en un nodo para poner o quitar el apoyo fijo.',
+    'movil': 'Haz clic en un nodo para poner o quitar el apoyo movil.',
+    'empotrado': 'Haz clic en un nodo para poner o quitar el empotramiento.',
+    'fuerza-puntual': 'Haz clic sobre la barra en el punto de aplicacion de la carga.',
+    'fuerza-distribuida': 'Primer clic: inicio de la carga. Segundo clic: final. Puede atravesar varias barras seguidas.'
+};
 function cambiarHerramienta(herramienta, botonID) {
     herramientaActual = herramienta;
+    const ayuda = document.getElementById('ayuda-herramienta');
+    if (ayuda) ayuda.textContent = AYUDA_HERRAMIENTA[herramienta] || '';
     nodoSeleccionado = null;
     puntoInicioDistribuida = null;
     elementoSeleccionadoUI = null;
@@ -584,8 +599,18 @@ canvas.addEventListener('click', function (event) {
     if (herramientaActual === 'rotula') {
         let pt = obtenerPuntoEnBarra(x, y);
         if (pt && !pt.barra.esCable) {
-            if (pt.t <= 0.5) pt.barra.rotulaN1 = !pt.barra.rotulaN1;
-            else pt.barra.rotulaN2 = !pt.barra.rotulaN2;
+            // Solo cerca de un extremo: si el clic cae en mitad de la
+            // barra no se toca nada (antes liberaba el extremo mas
+            // cercano sin que se notara).
+            const Lpx = Math.hypot(pt.barra.n2.x - pt.barra.n1.x,
+                                   pt.barra.n2.y - pt.barra.n1.y);
+            const distExtremo = Math.min(pt.t, 1 - pt.t) * Lpx;
+            if (distExtremo <= 1.5 * GRID_SIZE) {
+                if (pt.t <= 0.5) pt.barra.rotulaN1 = !pt.barra.rotulaN1;
+                else pt.barra.rotulaN2 = !pt.barra.rotulaN2;
+            } else {
+                alert('La rotula va junto a un extremo de la barra: haz clic a menos de 1,5 m del nodo que quieres articular.');
+            }
         }
         dibujar();
         return;
@@ -762,7 +787,7 @@ function dibujarRotulas() {
         if (barra.rotulaN2) extremos.push({ x: barra.n2.x - ux * 16, y: barra.n2.y - uy * 16 });
         extremos.forEach(pt => {
             ctx.beginPath();
-            ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
+            ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
             ctx.fillStyle = '#ffffff';
             ctx.strokeStyle = '#2c3e50';
             ctx.lineWidth = 2.5;
@@ -1136,9 +1161,12 @@ function dibujar() {
 
     if (puntoInicioDistribuida) {
         ctx.beginPath();
-        ctx.arc(puntoInicioDistribuida.x, puntoInicioDistribuida.y, 6, 0, Math.PI * 2);
+        ctx.arc(puntoInicioDistribuida.x, puntoInicioDistribuida.y, 9, 0, Math.PI * 2);
         ctx.fillStyle = '#8e44ad';
         ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
     }
 
     dibujarFuerzas();

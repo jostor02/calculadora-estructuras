@@ -1,12 +1,12 @@
 // Caché de la app para poder abrirla sin conexión una vez instalada.
 // Estrategia: red primero (para recibir mejoras) y caché como respaldo.
-const CACHE = 'calculadora-estructuras-v1';
+const CACHE = 'calculadora-estructuras-v4';
 const ARCHIVOS = [
     './',
     'index.html',
-    'style.css',
-    'script.js',
-    'math.js',
+    'style.css?v=4',
+    'script.js?v=4',
+    'math.js?v=4',
     'manifest.webmanifest',
     'icon.svg',
 ];
@@ -28,7 +28,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
     event.respondWith(
-        fetch(event.request)
+        fetch(event.request, { cache: 'no-cache' })
             .then((respuesta) => {
                 const copia = respuesta.clone();
                 caches.open(CACHE).then((cache) => cache.put(event.request, copia));
