@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Calculadora de Estructuras</title>
     <!-- Enlace al archivo de estilos -->
-    <link rel="stylesheet" href="style.css?v=16">
+    <link rel="stylesheet" href="style.css?v=17">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <meta name="theme-color" content="#2c3e50">
@@ -77,6 +77,13 @@
     <main id="vista-ght" class="vista" hidden>
         <section class="ght-panel">
             <h1>Grado de hiperestaticidad total (GHT)</h1>
+            <p class="ght-intro"><strong>Dibuja la estructura</strong> con las mismas herramientas
+            que en Reacciones (barras, rótulas, apoyos y cables) y pulsa
+            <strong>Calcular GHT</strong>: la app cuenta sola las coacciones.
+            Las cargas no hacen falta para el grado de hiperestaticidad.</p>
+            <div id="editor-en-ght"></div>
+            <div id="ght-resultado-dibujo" class="ght-resultado"></div>
+            <h2 style="color:#2c3e50;margin-top:34px;">O cuenta a mano</h2>
             <p class="ght-intro">Cuenta las coacciones como en clase. Una <strong>biela</strong>
             es una barra biarticulada que apoya la estructura (1 coacción según su directriz).
             Los <strong>sólidos</strong> son las piezas rígidas en que se divide la estructura
@@ -128,7 +135,7 @@
         <div class="barra-herramientas">
             <h2>Herramientas</h2>
             <p id="ayuda-herramienta" style="font-size:0.82rem;color:#bdc3c7;margin:0;line-height:1.35;">Haz clic en un elemento para verlo o editarlo.</p>
-            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 16</p>
+            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 17</p>
             
             <div class="grupo-herramientas">
                 <button class="btn-herramienta activo" id="btn-seleccionar">🖱️ Seleccionar</button>
@@ -151,7 +158,7 @@
                 <button class="btn-herramienta" id="btn-empotrado">🔒 Apoyo Empotrado</button>
             </div>
 
-            <div class="grupo-herramientas">
+            <div class="grupo-herramientas" id="grupo-cargas">
                 <p>Cargas en Barras</p>
                 <button class="btn-herramienta" id="btn-fuerza-puntual">⬇️ Fuerza Puntual</button>
                 <button class="btn-herramienta" id="btn-fuerza-distribuida">🟦 Fuerza Distribuida</button>
@@ -227,8 +234,8 @@
 
     <!-- SCRIPTS -->
     <!-- Es fundamental que math.js cargue ANTES que script.js -->
-    <script src="math.js?v=16"></script>
-    <script src="script.js?v=16"></script>
+    <script src="math.js?v=17"></script>
+    <script src="script.js?v=17"></script>
 
 </body>
 </html>

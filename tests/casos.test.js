@@ -62,7 +62,7 @@ const codigo = fs.readFileSync(path.join(raiz, 'math.js'), 'utf8') + '\n' +
         get fuerzasDistribuidas() { return fuerzasDistribuidas; }, set fuerzasDistribuidas(v) { fuerzasDistribuidas = v; },
         get separadores() { return separadores; }, set separadores(v) { separadores = v; },
         get ultimoCalculo() { return ultimoCalculo; },
-        calcularEstructura, segmentosDistribuida, calcularGHT, GRID_SIZE, MARGIN
+        calcularEstructura, segmentosDistribuida, calcularGHT, calcularGHTDibujo, GRID_SIZE, MARGIN
     };`;
 vm.runInContext(codigo, sandbox);
 const api = sandbox.__api;
@@ -526,6 +526,30 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('20 Gerber GHT', gerber.GHT, 0);
     cerca('20 biempotrada GHT', poner(2, 0, 0, 0, 1, 0, 0).GHT, 3);
     cerca('20 biapoyada GHT', poner(0, 1, 1, 0, 1, 0, 0).GHT, 0);
+}
+
+// 21. GHT desde el dibujo: Gerber del examen y biapoyada.
+{
+    const n1 = nodo(0, 4, 'movil'), n2 = nodo(4.5, 4), n3 = nodo(6, 4, 'fijo'),
+          n4 = nodo(12, 4), n5 = nodo(14, 0, 'fijo');
+    api.nodos = [n1, n2, n3, n4, n5];
+    api.barras = [
+        barra(n1, n2, { rotulaN2: true }),
+        barra(n2, n3), barra(n3, n4),
+        barra(n4, n5, { rotulaN1: true, rotulaN2: true })
+    ];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    const g = api.calcularGHTDibujo();
+    cerca('21 Gerber dibujo solidos', g.solidos, 2);
+    cerca('21 Gerber dibujo articuladas', g.articuladas, 1);
+    cerca('21 Gerber dibujo CE', g.CE, 4);
+    cerca('21 Gerber dibujo GHT', g.GHT, 0);
+    const a = nodo(0, 0, 'movil'), b = nodo(4, 0, 'fijo');
+    api.nodos = [a, b]; api.barras = [barra(a, b)];
+    cerca('21 biapoyada dibujo GHT', api.calcularGHTDibujo().GHT, 0);
+    const c = nodo(0, 0, 'empotrado'), d = nodo(4, 0, 'empotrado');
+    api.nodos = [c, d]; api.barras = [barra(c, d)];
+    cerca('21 biempotrada dibujo GHT', api.calcularGHTDibujo().GHT, 3);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);

@@ -248,3 +248,4 @@ button.tarjeta:hover {
 .ght-veredicto.isostatica { background: #e8f8f5; color: #117a65; border: 1px solid #76d7c4; }
 .ght-veredicto.hiperestatica { background: #fef9e7; color: #9a7d0a; border: 1px solid #f9e79f; }
 .ght-veredicto.mecanismo { background: #fdedec; color: #922b21; border: 1px solid #f5b7b1; }
+#editor-en-ght .contenedor-principal { margin: 14px 0; border-radius: 10px; overflow: hidden; }

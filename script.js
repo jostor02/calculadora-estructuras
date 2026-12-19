@@ -2871,10 +2871,14 @@ dibujar();
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('service-worker.js').catch(() => {});
 }
-document.getElementById('btn-calcular-estructura').addEventListener('click', calcularEstructura);
+document.getElementById('btn-calcular-estructura').addEventListener('click', () => {
+    if (typeof modoEditor !== 'undefined' && modoEditor === 'ght') calcularGHTDibujo();
+    else calcularEstructura();
+});
 // ================================================================
 //  PAGINA DE INICIO, NAVEGACION Y CALCULADORA GHT
 // ================================================================
+let modoEditor = 'reacciones';
 function mostrarVista(nombre) {
     ['inicio', 'reacciones', 'ght'].forEach(v => {
         const el = document.getElementById('vista-' + v);
@@ -2882,7 +2886,19 @@ function mostrarVista(nombre) {
         const nav = document.getElementById('nav-' + v);
         if (nav && nav.classList) nav.classList.toggle('activo', v === nombre);
     });
-    if (nombre === 'reacciones' && typeof dibujar === 'function') dibujar();
+    modoEditor = nombre === 'ght' ? 'ght' : 'reacciones';
+    const editor = document.querySelector ? document.querySelector('.contenedor-principal') : null;
+    const destinoEditor = nombre === 'ght'
+        ? document.getElementById('editor-en-ght')
+        : document.getElementById('vista-reacciones');
+    if (editor && destinoEditor && editor.parentNode !== destinoEditor) {
+        destinoEditor.appendChild(editor);
+    }
+    const grupoCargas = document.getElementById('grupo-cargas');
+    if (grupoCargas) grupoCargas.style.display = nombre === 'ght' ? 'none' : '';
+    const btnCalcular = document.getElementById('btn-calcular-estructura');
+    if (btnCalcular) btnCalcular.textContent = nombre === 'ght' ? '⚙️ Calcular GHT' : '⚙️ Calcular Estructura';
+    if ((nombre === 'reacciones' || nombre === 'ght') && typeof dibujar === 'function') dibujar();
 }
 
 function calcularGHT() {
@@ -2983,3 +2999,111 @@ function calcularGHT() {
         });
     }
 })();
+
+// GHT contando desde la estructura dibujada en el lienzo.
+function calcularGHTDibujo() {
+    // Una barra biarticulada sin cargas que apoya en un apoyo es una
+    // biela (1 coaccion exterior), como la inclinada del Gerber en clase.
+    const conCarga = new Set();
+    fuerzasPuntuales.forEach(f => conCarga.add(f.barra));
+    fuerzasDistribuidas.forEach(f => conCarga.add(f.barra));
+    const esBielaBarra = (b) => !b.esCable && b.rotulaN1 && b.rotulaN2
+        && !conCarga.has(b) && (!!b.n1.apoyo !== !!b.n2.apoyo);
+    const bielasBarra = barras.filter(esBielaBarra).length;
+    const barrasReales = barras.filter(b => !b.esCable && !esBielaBarra(b));
+    const cables = barras.filter(b => b.esCable);
+    if (barrasReales.length === 0 && cables.length === 0) {
+        alert('Dibuja primero la estructura: barras, rótulas y apoyos.');
+        return null;
+    }
+    // Solidos: barras unidas rigidamente en un nudo forman una pieza.
+    const padre = barrasReales.map((_, i) => i);
+    const raiz = (i) => padre[i] === i ? i : (padre[i] = raiz(padre[i]));
+    const unir = (a, b) => { padre[raiz(a)] = raiz(b); };
+    nodos.forEach(nodo => {
+        const rigidasAqui = [];
+        barrasReales.forEach((b, i) => {
+            if (b.n1 === nodo && !b.rotulaN1) rigidasAqui.push(i);
+            if (b.n2 === nodo && !b.rotulaN2) rigidasAqui.push(i);
+        });
+        for (let k = 1; k < rigidasAqui.length; k++) unir(rigidasAqui[0], rigidasAqui[k]);
+    });
+    const solidoDe = barrasReales.map((_, i) => raiz(i));
+    const solidos = new Set(solidoDe).size;
+    // Uniones internas articuladas: en cada nudo, cada solido extra
+    // que llega articulado aporta una union de 2 coacciones.
+    let articuladas = 0;
+    nodos.forEach(nodo => {
+        const solidosAqui = new Set();
+        barrasReales.forEach((b, i) => {
+            if (b.n1 === nodo || b.n2 === nodo) solidosAqui.add(solidoDe[i]);
+        });
+        if (solidosAqui.size > 1) articuladas += solidosAqui.size - 1;
+    });
+    // Enlaces exteriores.
+    let emp = 0, fijos = 0, moviles = 0;
+    nodos.forEach(n => {
+        // El apoyo donde solo llega una biela ya cuenta como la biela.
+        const soloBiela = barras.some(b => esBielaBarra(b) && (b.n1 === n || b.n2 === n))
+            && !barrasReales.some(b => b.n1 === n || b.n2 === n);
+        if (soloBiela) return;
+        if (n.apoyo === 'empotrado') emp++;
+        else if (n.apoyo === 'fijo') fijos++;
+        else if (n.apoyo === 'movil') moviles++;
+    });
+    // Cada cable es una biela: 1 coaccion. Si toca un apoyo cuenta
+    // como enlace exterior; si une dos solidos, como coaccion interna.
+    let bielasExteriores = 0, bielasInteriores = 0;
+    cables.forEach(c => {
+        if (c.n1.apoyo || c.n2.apoyo) bielasExteriores++;
+        else bielasInteriores++;
+    });
+    const CE = 3 * emp + 2 * fijos + moviles + bielasExteriores + bielasBarra;
+    const GHE = CE - 3;
+    const CI = 2 * articuladas + bielasInteriores;
+    const GLI = 3 * Math.max(0, solidos - 1);
+    const GHI = CI - GLI;
+    const GHT = GHE + GHI;
+    const signo = (v) => (v > 0 ? '+' + v : '' + v);
+    let clase, veredicto;
+    if (GHT === 0) {
+        clase = 'isostatica';
+        veredicto = '✅ GHT = 0 → estructura isostática: se resuelve con las ecuaciones de equilibrio.';
+        if (GHE > 0 && GHI < 0) veredicto += ' La hiperestaticidad externa compensa el mecanismo interno.';
+    } else if (GHT > 0) {
+        clase = 'hiperestatica';
+        veredicto = `⚠️ GHT = ${signo(GHT)} → estructura hiperestática de grado ${GHT}.`;
+    } else {
+        clase = 'mecanismo';
+        veredicto = `❌ GHT = ${signo(GHT)} → mecanismo (hipostática): faltan ${Math.abs(GHT)} coacción(es).`;
+    }
+    const detalleApoyos = [
+        emp ? `${emp} empotramiento(s) ×3` : null,
+        fijos ? `${fijos} fijo(s) ×2` : null,
+        moviles ? `${moviles} móvil(es) ×1` : null,
+        (bielasExteriores + bielasBarra) ? `${bielasExteriores + bielasBarra} biela(s) ×1` : null
+    ].filter(Boolean).join(' + ') || 'sin apoyos';
+    const destino = document.getElementById('ght-resultado-dibujo');
+    if (destino) {
+        destino.innerHTML = `
+            <div class="paso-texto">
+                <strong>Hiperestaticidad externa</strong><br>
+                CE = ${detalleApoyos} = ${CE} &nbsp;|&nbsp; GLE = 3<br>
+                GHE = CE − GLE = ${CE} − 3 = <strong>${signo(GHE)}</strong>
+            </div>
+            <div class="paso-texto">
+                <strong>Hiperestaticidad interna</strong><br>
+                Sólidos = ${solidos}, uniones articuladas = ${articuladas}${bielasInteriores ? `, bielas interiores = ${bielasInteriores}` : ''}<br>
+                CI = 2×${articuladas}${bielasInteriores ? ` + ${bielasInteriores}` : ''} = ${CI} &nbsp;|&nbsp; GLI = 3·(${solidos} − 1) = ${GLI}<br>
+                GHI = CI − GLI = ${CI} − ${GLI} = <strong>${signo(GHI)}</strong>
+            </div>
+            <div class="paso-texto">
+                <strong>Total</strong><br>
+                GHT = GHE + GHI = (${signo(GHE)}) + (${signo(GHI)}) =
+                <span class="resaltado-amarillo">GHT = ${signo(GHT)}</span>
+            </div>
+            <div class="ght-veredicto ${clase}">${veredicto}</div>`;
+        if (destino.scrollIntoView) destino.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    return { CE, GHE, CI, GLI, GHI, GHT, solidos, articuladas };
+}
