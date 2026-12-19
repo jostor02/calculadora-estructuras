@@ -1,12 +1,12 @@
 // Caché de la app para poder abrirla sin conexión una vez instalada.
 // Estrategia: red primero (para recibir mejoras) y caché como respaldo.
-const CACHE = 'calculadora-estructuras-v14';
+const CACHE = 'calculadora-estructuras-v15';
 const ARCHIVOS = [
     './',
     'index.html',
-    'style.css?v=14',
-    'script.js?v=14',
-    'math.js?v=14',
+    'style.css?v=15',
+    'script.js?v=15',
+    'math.js?v=15',
     'manifest.webmanifest',
     'icon.svg',
 ];

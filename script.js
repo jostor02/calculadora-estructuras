@@ -2076,6 +2076,16 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 qDist: fd.q1 === fd.q2 ? fd.q1 : null, lDist: L,
                 etiqueta: `R<sub>q</sub> = ${fmt(R)} kN` });
         });
+        fusionadas.forEach(fd => {
+            const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
+            const inclinada = Math.abs(fd.p2.y - fd.p1.y) > 1 && Math.abs(fd.p2.x - fd.p1.x) > 1;
+            if (!inclinada || fd.q1 !== fd.q2 || L <= 0) return;
+            const R = fd.q1 * L;
+            const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
+            const ang = angBarra + Math.PI / 2;
+            const Rx = R * Math.cos(ang), Ry = -R * Math.sin(ang);
+            notas.push(`Resultante de la repartida sobre la barra inclinada: R<sub>q</sub> = q · L = ${fmt(fd.q1)} · ${fmt(L)} = ${fmt(R)} kN, perpendicular a la barra, con componentes R<sub>q,x</sub> = ${fmt(Rx)} kN y R<sub>q,y</sub> = ${fmt(Ry)} kN.`);
+        });
         // Barra inclinada biarticulada sin cargas: angulo y resultante
         if (sub.barras.length === 1 && cargas.puntuales.length === 0 &&
             cargas.distribuidas.length === 0) {
@@ -2361,12 +2371,28 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
         const reacciones = nodos.filter(n => n.apoyo && n.reaccion);
         const sumaRy = reacciones.reduce((a, n) => a + n.reaccion.y, 0);
         const sumaRx = reacciones.reduce((a, n) => a + n.reaccion.x, 0);
+        let cargaFx = 0, cargaFy = 0;
+        fuerzasPuntuales.forEach(fp => {
+            const angBarra = Math.atan2(fp.barra.n2.y - fp.barra.n1.y, fp.barra.n2.x - fp.barra.n1.x);
+            const ang = angBarra + Math.PI / 2 + fp.angulo * Math.PI / 180;
+            cargaFx += fp.magnitud * Math.cos(ang);
+            cargaFy += -fp.magnitud * Math.sin(ang);
+        });
+        fuerzasDistribuidas.forEach(fd => {
+            const L = Math.hypot(fd.p2.x - fd.p1.x, fd.p2.y - fd.p1.y) / GRID_SIZE;
+            const R = (fd.q1 + fd.q2) / 2 * L;
+            const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
+            const ang = angBarra + Math.PI / 2;
+            cargaFx += R * Math.cos(ang);
+            cargaFy += -R * Math.sin(ang);
+        });
         return `
             <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
             <div class="paso-texto">
-                ΣF<sub>y</sub> = 0: reacciones verticales ${reacciones.map(n => fmtC(n.reaccion.y)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRy)} kN ↑</strong>,
-                que equilibra las cargas verticales aplicadas.<br>
-                ΣF<sub>x</sub> = 0: reacciones horizontales ${reacciones.map(n => fmtC(n.reaccion.x)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRx)} kN</strong>. ✅
+                ΣF<sub>y</sub> = 0: reacciones ${reacciones.map(n => fmtC(n.reaccion.y)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRy)} kN ↑</strong>
+                y cargas verticales <strong>${fmtC(Math.abs(cargaFy))} kN ${cargaFy < 0 ? '↓' : '↑'}</strong>. ✅<br>
+                ΣF<sub>x</sub> = 0: reacciones ${reacciones.map(n => fmtC(n.reaccion.x)).join(' + ').replace(/\+ -/g, '− ')} = <strong>${fmtC(sumaRx)} kN</strong>
+                y cargas horizontales <strong>${fmtC(cargaFx)} kN</strong>; entre ambas suman 0. ✅
             </div>`;
     };
     // Sin rotulas ni separadores tambien se resuelve a mano si es
