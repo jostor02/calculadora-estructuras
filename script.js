@@ -3007,8 +3007,19 @@ function calcularGHTDibujo() {
     const conCarga = new Set();
     fuerzasPuntuales.forEach(f => conCarga.add(f.barra));
     fuerzasDistribuidas.forEach(f => conCarga.add(f.barra));
-    const esBielaBarra = (b) => !b.esCable && b.rotulaN1 && b.rotulaN2
-        && !conCarga.has(b) && (!!b.n1.apoyo !== !!b.n2.apoyo);
+    const esBielaBarra = (b) => {
+        if (b.esCable || conCarga.has(b)) return false;
+        // Articulada en ambos extremos y apoyada en uno: biela.
+        if (b.rotulaN1 && b.rotulaN2 && (!!b.n1.apoyo !== !!b.n2.apoyo)) return true;
+        // Articulada en un extremo y en el otro un apoyo fijo donde no
+        // llega ninguna otra barra: el apoyo fijo ya es articulacion
+        // con el suelo, asi que tambien es biela sin poner la rotula.
+        const extremoApoyo = b.rotulaN1 && !b.rotulaN2 ? b.n2
+            : b.rotulaN2 && !b.rotulaN1 ? b.n1 : null;
+        return !!extremoApoyo && extremoApoyo.apoyo === 'fijo'
+            && !barras.some(o => o !== b && !o.esCable
+                && (o.n1 === extremoApoyo || o.n2 === extremoApoyo));
+    };
     const bielasBarra = barras.filter(esBielaBarra).length;
     const barrasReales = barras.filter(b => !b.esCable && !esBielaBarra(b));
     const cables = barras.filter(b => b.esCable);

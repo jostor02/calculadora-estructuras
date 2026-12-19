@@ -552,5 +552,23 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('21 biempotrada dibujo GHT', api.calcularGHTDibujo().GHT, 3);
 }
 
+// 22. GHT dibujo sin rotula en el apoyo fijo de la inclinada (como Jose):
+// debe contarla biela igual que el profesor.
+{
+    const n1 = nodo(0, 4, 'movil'), n2 = nodo(4.5, 4), n3 = nodo(6, 4, 'fijo'),
+          n4 = nodo(12, 4), n5 = nodo(14, 0, 'fijo');
+    api.nodos = [n1, n2, n3, n4, n5];
+    api.barras = [
+        barra(n1, n2, { rotulaN2: true }),
+        barra(n2, n3), barra(n3, n4),
+        barra(n4, n5, { rotulaN1: true })
+    ];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    const g = api.calcularGHTDibujo();
+    cerca('22 sin rotula en apoyo CE', g.CE, 4);
+    cerca('22 sin rotula en apoyo solidos', g.solidos, 2);
+    cerca('22 sin rotula en apoyo GHT', g.GHT, 0);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
