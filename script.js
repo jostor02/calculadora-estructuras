@@ -2127,9 +2127,10 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 if (conocidos.has(t.id)) {
                     const v = coef * conocidos.get(t.id);
                     constante += v;
-                    partes.push({ texto: textoMomento(t,
+                    partes.push({ texto: tipo === 'M' ? textoMomento(t,
                         (t.dx || 0) * conocidos.get(t.id),
-                        (t.dy || 0) * conocidos.get(t.id), v), valor: v });
+                        (t.dy || 0) * conocidos.get(t.id), v)
+                        : incognitas[t.id].simbolo, valor: v });
                 } else {
                     partes.push({ incognita: t.id, coef });
                 }
@@ -2191,10 +2192,22 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             const tramo = tramos[i];
             const centros = [...tramo.puntos].sort((a, b) => b.x - a.x);
             const candidatas = [
+                ...centros.map(c => ({ tipo: 'M', centro: c })),
                 { tipo: 'Fy', centro: null },
-                { tipo: 'Fx', centro: null },
-                ...centros.map(c => ({ tipo: 'M', centro: c }))
-            ];
+                { tipo: 'Fx', centro: null }
+            ].map(cand => {
+                const ec0 = ecuacion(tramo, cand.tipo, cand.centro || { x: 0, y: 0 });
+                const pend = [...ec0.coefs.entries()]
+                    .filter(([id, c]) => !conocidos.has(id) && Math.abs(c) > 1e-9);
+                let prioridad = 9;
+                if (pend.length === 1) {
+                    const esRotula = incognitas[pend[0][0]].simbolo.startsWith('F');
+                    prioridad = cand.tipo === 'M'
+                        ? (esRotula ? 0 : 2)
+                        : (esRotula ? 3 : 1);
+                }
+                return { ...cand, prioridad };
+            }).sort((a, b) => a.prioridad - b.prioridad);
             for (const cand of candidatas) {
                 const ec = ecuacion(tramo, cand.tipo, cand.centro || { x: 0, y: 0 });
                 const pendientes = [...ec.coefs.entries()]
@@ -2257,12 +2270,9 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
         const apoyo = tramo.sub.nodos.find(n => n.apoyo && n.reaccion);
         if (dxm < 0.01 || dym < 0.01 || !apoyo) return;
         const R = Math.hypot(apoyo.reaccion.x, apoyo.reaccion.y);
-        const alfa = Math.atan2(dym, dxm);
         html += `<div class="paso-texto">
             <strong>Resultante en el apoyo de la barra inclinada (Tramo ${i + 1}):</strong>
-            R = √(H² + V²) = √(${fmt(Math.abs(apoyo.reaccion.x))}² + ${fmt(Math.abs(apoyo.reaccion.y))}²) = <strong>${fmt(R)} kN</strong>,
-            con V = R · sen α = ${fmt(R)} · sen ${fmt(alfa * 180 / Math.PI)}° = ${fmt(R * Math.sin(alfa))} kN
-            y H = R · cos α = ${fmt(R)} · cos ${fmt(alfa * 180 / Math.PI)}° = ${fmt(R * Math.cos(alfa))} kN.
+            R = √(H² + V²) = √(${fmt(Math.abs(apoyo.reaccion.x))}² + ${fmt(Math.abs(apoyo.reaccion.y))}²) = <strong>${fmt(R)} kN</strong>.
             Es el axil de la barra, de compresión: N = −${fmt(R)} kN.
         </div>`;
     });
@@ -2280,7 +2290,7 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
     const rel = (n) => `(${fmt((n.x - ref.x) / GRID_SIZE)}, ${fmt(-(n.y - ref.y) / GRID_SIZE)})`;
     [...datosDiagramas]
         .sort((a, b) => barras[a.indice].n1.x - barras[b.indice].n1.x)
-        .forEach(d => {
+        .forEach((d, orden) => {
         const barra = barras[d.indice];
         if (!barra) return;
         const L = d.longitud;
@@ -2305,7 +2315,7 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
             });
         }
         html += `<div class="paso-texto">
-            <strong>Barra de ${rel(barra.n1)} a ${rel(barra.n2)} m</strong> (L = ${fmt(L)} m, x desde su extremo inicial):<br>
+            <strong>Barra ${orden + 1}</strong> (L = ${fmt(L)} m, x desde su extremo izquierdo):<br>
             N: ${fmt(p0.N)} → ${fmt(pL.N)} kN &nbsp;|&nbsp;
             V: ${fmt(p0.V)} → ${fmt(pL.V)} kN &nbsp;|&nbsp;
             M: ${fmt(p0.M)} → ${fmt(pL.M)} kN·m<br>
