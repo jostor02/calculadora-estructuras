@@ -1687,7 +1687,7 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
         : (apoyos[0] || nodosCtx.reduce((p, c) => (c.x < p.x ? c : p)));
     const relX = (x) => (x - ref.x) / GRID_SIZE;
     const relY = (y) => -(y - ref.y) / GRID_SIZE;
-    const fmt = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2);
+    const fmt = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
 
     // --- Sumas de cargas aplicadas (físicas, Y hacia arriba) ---
     let sumaFx = 0, sumaFy = 0, sumaM = 0;
@@ -1955,8 +1955,9 @@ function fuerzasEnCortes(sub, globalBarras, datosDiagramas) {
 // ================================================================
 function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG, distribuidasG) {
     const fmt = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
-    const P = (n) => ({ x: n.x / GRID_SIZE, y: -n.y / GRID_SIZE });
     const apoyosOrdenados = globalNodos.filter(n => n.apoyo).sort((a, b) => a.x - b.x);
+    const refApoyo = apoyosOrdenados[0] || globalNodos[0] || { x: 0, y: 0 };
+    const P = (n) => ({ x: (n.x - refApoyo.x) / GRID_SIZE, y: -(n.y - refApoyo.y) / GRID_SIZE });
     const numApoyo = new Map(apoyosOrdenados.map((n, i) => [n, i + 1]));
 
     const incognitas = [];
@@ -2040,7 +2041,7 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             const ang = angBarra + Math.PI / 2 + fp.angulo * Math.PI / 180;
             terminos.push({ id: null,
                 fx: fp.magnitud * Math.cos(ang), fy: -fp.magnitud * Math.sin(ang),
-                x: fp.x / GRID_SIZE, y: -fp.y / GRID_SIZE,
+                x: (fp.x - refApoyo.x) / GRID_SIZE, y: -(fp.y - refApoyo.y) / GRID_SIZE,
                 etiqueta: `P = ${fmt(fp.magnitud)} kN` });
             notas.push(`Carga puntual P = ${fmt(fp.magnitud)} kN.`);
         });
@@ -2066,7 +2067,7 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
             const yc = fd.p1.y + frac * (fd.p2.y - fd.p1.y);
             terminos.push({ id: null,
                 fx: R * Math.cos(ang), fy: -R * Math.sin(ang),
-                x: xc / GRID_SIZE, y: -yc / GRID_SIZE,
+                x: (xc - refApoyo.x) / GRID_SIZE, y: -(yc - refApoyo.y) / GRID_SIZE,
                 etiqueta: `R<sub>q</sub> = ${fmt(R)} kN` });
             notas.push(fd.q1 === fd.q2
                 ? `Resultante de la carga repartida: R<sub>q</sub> = q · L = ${fmt(fd.q1)} · ${fmt(L)} = <strong>${fmt(R)} kN</strong>, aplicada en el centro, a L/2 = ${fmt(L / 2)} m de cada extremo del tramo cargado.`
@@ -2088,13 +2089,22 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
     });
 
     const conocidos = new Map();
-    const pasosPorTramo = tramos.map(() => []);
+    const pasos = [];
     let numPaso = 0;
 
     const ecuacion = (tramo, tipo, centro) => {
         const coefs = new Map();
         let constante = 0;
         const partes = [];
+        const textoMomento = (t, fx, fy, v) => {
+            if (tipo !== 'M' || t.esMomento) return fmt(v);
+            const dx = t.x - centro.x, dy = t.y - centro.y;
+            if (Math.abs(fx) < 1e-9 && Math.abs(fy) > 1e-9)
+                return `(${fmt(fy)} · ${fmt(dx)})`;
+            if (Math.abs(fy) < 1e-9 && Math.abs(fx) > 1e-9)
+                return `(− ${fmt(fx)} · ${fmt(dy)})`;
+            return fmt(v);
+        };
         tramo.terminos.forEach(t => {
             let coef = 0, valor = 0;
             if (tipo === 'Fx') { coef = t.dx || 0; valor = t.fx || 0; }
@@ -2113,14 +2123,16 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 if (conocidos.has(t.id)) {
                     const v = coef * conocidos.get(t.id);
                     constante += v;
-                    partes.push({ texto: fmt(v), valor: v });
+                    partes.push({ texto: textoMomento(t,
+                        (t.dx || 0) * conocidos.get(t.id),
+                        (t.dy || 0) * conocidos.get(t.id), v), valor: v });
                 } else {
                     partes.push({ incognita: t.id, coef });
                 }
             } else {
                 if (Math.abs(valor) < 1e-9) return;
                 constante += valor;
-                partes.push({ texto: fmt(valor), valor });
+                partes.push({ texto: textoMomento(t, t.fx || 0, t.fy || 0, valor), valor });
             }
         });
         return { coefs, constante, partes };
@@ -2163,12 +2175,12 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
                 const nombreEc = cand.tipo === 'M'
                     ? `ΣM = 0 tomando momentos respecto al punto (${fmt(cand.centro.x)}, ${fmt(cand.centro.y)}) m`
                     : (cand.tipo === 'Fy' ? 'ΣF<sub>y</sub> = 0' : 'ΣF<sub>x</sub> = 0');
-                pasosPorTramo[i].push(`
+                pasos.push({ tramo: i, html: `
                     <div class="paso-texto">
                         <strong>Paso ${numPaso} · ${nombreEc}</strong><br>
                         ${unirPartes(ec.partes)} = 0
                         &nbsp;→&nbsp; <span class="resaltado-amarillo">${inc.simbolo} = ${fmt(valor)} ${inc.unidad}</span>
-                    </div>`);
+                    </div>` });
                 progreso = true;
                 break;
             }
@@ -2176,10 +2188,41 @@ function generarResolucionAManoHTML(subs, globalBarras, globalNodos, puntualesG,
     }
     if (conocidos.size < incognitas.length) return null;
 
-    return tramos.map((tramo, i) => `
-        <h4 style="color:#8e44ad; margin:18px 0 6px;">Resolución del Tramo ${i + 1}</h4>
-        ${tramo.notas.map(n => `<div class="paso-texto">${n}</div>`).join('')}
-        ${pasosPorTramo[i].join('')}`);
+    const definiciones = conexiones.map(con =>
+        `${con.esRotula ? 'Rótula' : 'Corte'} ${con.letra} en (${fmt(con.punto.x)}, ${fmt(con.punto.y)}) m, entre los tramos ${con.a.tramo + 1} y ${con.b.tramo + 1}: F<sub>x,${con.letra}</sub> y F<sub>y,${con.letra}</sub> son las fuerzas que un tramo ejerce sobre el otro (en el vecino van cambiadas de signo).`).join('<br>');
+    let html = definiciones ? `<div class="paso-texto">${definiciones}</div>` : "";
+    let tramoActual = -1;
+    const tramosVistos = new Set();
+    pasos.forEach(paso => {
+        if (paso.tramo !== tramoActual) {
+            tramoActual = paso.tramo;
+            const continuacion = tramosVistos.has(tramoActual);
+            tramosVistos.add(tramoActual);
+            html += `<h4 style="color:#8e44ad; margin:18px 0 6px;">Resolución del Tramo ${tramoActual + 1}${continuacion ? ' (continuación)' : ''}</h4>`;
+            if (!continuacion) {
+                html += tramos[tramoActual].notas.map(n => `<div class="paso-texto">${n}</div>`).join('');
+            }
+        }
+        html += paso.html;
+    });
+    tramos.forEach((tramo, i) => {
+        if (tramo.sub.barras.length !== 1) return;
+        const bv = tramo.sub.barras[0];
+        const dxm = Math.abs(bv.n2.x - bv.n1.x) / GRID_SIZE;
+        const dym = Math.abs(bv.n2.y - bv.n1.y) / GRID_SIZE;
+        const apoyo = tramo.sub.nodos.find(n => n.apoyo && n.reaccion);
+        if (dxm < 0.01 || dym < 0.01 || !apoyo) return;
+        const R = Math.hypot(apoyo.reaccion.x, apoyo.reaccion.y);
+        const alfa = Math.atan2(dym, dxm);
+        html += `<div class="paso-texto">
+            <strong>Resultante en el apoyo de la barra inclinada (Tramo ${i + 1}):</strong>
+            R = √(H² + V²) = √(${fmt(Math.abs(apoyo.reaccion.x))}² + ${fmt(Math.abs(apoyo.reaccion.y))}²) = <strong>${fmt(R)} kN</strong>,
+            con V = R · sen α = ${fmt(R)} · sen ${fmt(alfa * 180 / Math.PI)}° = ${fmt(R * Math.sin(alfa))} kN
+            y H = R · cos α = ${fmt(R)} · cos ${fmt(alfa * 180 / Math.PI)}° = ${fmt(R * Math.cos(alfa))} kN.
+            Es el axil de la barra, de compresión: N = −${fmt(R)} kN.
+        </div>`;
+    });
+    return html;
 }
 
 // Valores caracteristicos de los diagramas y leyes V(x)/M(x) de los
@@ -2189,12 +2232,16 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
     if (!datosDiagramas || !datosDiagramas.length) return "";
     const fmt = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2).replace('.', ',');
     let html = `<h3 style="color:#2c3e50; margin-top:25px;">Valores característicos y leyes de esfuerzos</h3>`;
-    datosDiagramas.forEach(d => {
+    const ref = nodos.filter(n => n.apoyo).sort((a, b) => a.x - b.x)[0] || nodos[0] || { x: 0, y: 0 };
+    const rel = (n) => `(${fmt((n.x - ref.x) / GRID_SIZE)}, ${fmt(-(n.y - ref.y) / GRID_SIZE)})`;
+    [...datosDiagramas]
+        .sort((a, b) => barras[a.indice].n1.x - barras[b.indice].n1.x)
+        .forEach(d => {
         const barra = barras[d.indice];
         if (!barra) return;
         const L = d.longitud;
         const p0 = d.puntos[0];
-        const pL = d.puntos[d.puntos.length - 1];
+        const pL = d.puntos.find(pt => Math.abs(pt.x - L) < 1e-9) || d.puntos[d.puntos.length - 1];
         const maxM = d.puntos.reduce((a, b) => b.M > a.M ? b : a);
         const minM = d.puntos.reduce((a, b) => b.M < a.M ? b : a);
         const cerosV = [];
@@ -2211,26 +2258,31 @@ function generarValoresCaracteristicosHTML(datosDiagramas) {
                 }
             });
         }
+        const todoCeroV = d.puntos.every(pt => Math.abs(pt.V) < 1e-9);
+        const todoCeroM = d.puntos.every(pt => Math.abs(pt.M) < 1e-9);
         html += `<div class="paso-texto">
-            <strong>Barra ${d.indice + 1}</strong> (L = ${fmt(L)} m, x desde su extremo inicial):<br>
+            <strong>Barra de ${rel(barra.n1)} a ${rel(barra.n2)} m</strong> (L = ${fmt(L)} m, x desde su extremo inicial):<br>
             N: ${fmt(p0.N)} → ${fmt(pL.N)} kN &nbsp;|&nbsp;
             V: ${fmt(p0.V)} → ${fmt(pL.V)} kN &nbsp;|&nbsp;
             M: ${fmt(p0.M)} → ${fmt(pL.M)} kN·m<br>
             M<sub>máx</sub> = ${fmt(maxM.M)} kN·m en x = ${fmt(maxM.x)} m &nbsp;|&nbsp;
             M<sub>mín</sub> = ${fmt(minM.M)} kN·m en x = ${fmt(minM.x)} m
-            ${cerosV.length ? `<br>V = 0 en x = ${cerosV.map(fmt).join(', ')} m (ahí M es extremo)` : ''}
-            ${cerosM.length ? `<br>M = 0 en x = ${cerosM.map(fmt).join(', ')} m (puntos de inflexión)` : ''}`;
+            ${todoCeroV ? '<br>V ≡ 0 en toda la barra' :
+                (cerosV.length ? `<br>V = 0 en x = ${cerosV.map(fmt).join(', ')} m (ahí M es extremo)` : '')}
+            ${todoCeroM ? '<br>M ≡ 0 en toda la barra' :
+                (cerosM.length ? `<br>M = 0 en x = ${cerosM.map(fmt).join(', ')} m (puntos de inflexión)` : '')}`;
         const horizontal = Math.abs(barra.n2.y - barra.n1.y) < 1;
         const dist = fuerzasDistribuidas.find(f => f.barra === barra &&
             Math.abs(f.q1 - f.q2) < 1e-9 &&
             Math.min(f.p1.t, f.p2.t) < 0.01 && Math.max(f.p1.t, f.p2.t) > 0.99);
         if (horizontal && dist) {
             const q = dist.q1;
+            const conSigno = (v) => v < 0 ? `− ${fmt(Math.abs(v))}` : `+ ${fmt(v)}`;
             html += `<br>Leyes del tramo: V(x) = ${fmt(p0.V)} − ${fmt(q)}·x
-                &nbsp;|&nbsp; M(x) = ${fmt(p0.M)} + ${fmt(p0.V)}·x − ${fmt(q / 2)}·x²
+                &nbsp;|&nbsp; M(x) = ${fmt(p0.M)} ${conSigno(p0.V)}·x − ${fmt(q / 2)}·x²
                 &nbsp;(0 ≤ x ≤ ${fmt(L)} m)`;
             if (Math.abs(p0.M) < 0.005 && Math.abs(pL.M) < 0.005 && q > 0) {
-                html += `<br>Como es biapoyado con q uniforme: M<sub>máx</sub> = q·L²/8 = ${fmt(q)}·${fmt(L)}²/8 = <strong>${fmt(q * L * L / 8)} kN·m</strong>.`;
+                html += `<br>Como M = 0 en ambos extremos y q es uniforme: M<sub>máx</sub> = q·L²/8 = ${fmt(q)}·${fmt(L)}²/8 = <strong>${fmt(q * L * L / 8)} kN·m</strong>.`;
             }
         }
         html += `</div>`;
@@ -2273,7 +2325,7 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
                 if (typeof dibujar === 'function') dibujar();
 
                 let imgTramo = obtenerImagenRecortada(false);
-                let calculosTramo = resolucionAMano ? resolucionAMano[i]
+                let calculosTramo = resolucionAMano ? ""
                     : generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, `Tramo ${i + 1}`, true,
                         fuerzasEnCortes(sub, globalBarras, datosDiagramas));
 
@@ -2292,6 +2344,7 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
             fuerzasDistribuidas = globalDistribuidas;
 
             if (typeof dibujar === 'function') dibujar();
+            if (resolucionAMano) htmlDespiece += resolucionAMano;
 
             htmlEcuacionesGlobales = `
                 <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
