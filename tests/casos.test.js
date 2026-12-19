@@ -47,7 +47,7 @@ const sandbox = {
         createElement: () => canvasStub()
     },
     window: {
-        open: () => ({ document: { write: () => {}, close: () => {} } })
+        open: () => ({ document: { write: (h) => { sandbox.__reporte = (sandbox.__reporte || '') + h; }, close: () => {} } })
     }
 };
 sandbox.window.document = sandbox.document;
@@ -349,7 +349,7 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     clic(15.8, 6.6);          // extremo inferior de la inclinada
     const rotulas = api.barras.reduce((n, b) =>
         n + (b.rotulaN1 ? 1 : 0) + (b.rotulaN2 ? 1 : 0), 0);
-    cerca('14 rotulas puestas', rotulas, 3);
+    cerca('14 rotulas puestas', rotulas, 4); // en el nudo de 6,5 se articulan los dos lados
 
     boton('btn-fuerza-distribuida');
     clic(2, 3); clic(14, 3);
@@ -406,6 +406,52 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('16 nodo en 6,5', nodoRotula ? 1 : 0, 1);
     cerca('16 rotula en 6,5', api.barras[0].rotulaN2 ? 1 : 0, 1);
     cerca('16 extremo derecho sin rotula', api.barras[1].rotulaN2 ? 1 : 0, 0);
+}
+
+// 17. Ejercicio completo clicando las rotulas JUSTO en los nudos (esquina
+//     e inclinada) y despiece del informe por rotulas en 3 tramos.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    sandbox.__reporte = '';
+    const clic = (xm, ym) => lienzo.clic(M + xm * G, M + ym * G);
+    const boton = (id) => elementos[id].clic();
+    boton('btn-barra');
+    clic(2, 3); clic(8, 3);
+    clic(8, 3); clic(14, 3);
+    clic(14, 3); clic(16, 7);
+    boton('btn-movil'); clic(2, 3);
+    boton('btn-fijo'); clic(8, 3); clic(16, 7);
+    boton('btn-rotula');
+    clic(6.5, 3);   // rotula interna Gerber
+    clic(14, 3);    // esquina: articula viga e inclinada
+    clic(16, 7);    // apoyo de la inclinada
+    boton('btn-fuerza-distribuida');
+    clic(2, 3); clic(14, 3);
+    elementoStub('inp-fd-q1').value = '10';
+    elementoStub('inp-fd-q2').value = '10';
+    boton('btn-aceptar-fd');
+    boton('btn-fuerza-puntual');
+    clic(14, 3);
+    elementoStub('inp-fp-mag').value = '50';
+    elementoStub('inp-fp-ang').value = '0';
+    boton('btn-aceptar-fp');
+    boton('btn-calcular-estructura');
+    const en = (xm, ym) => api.nodos.find(n =>
+        Math.abs(n.x - (M + xm * G)) < 1 && Math.abs(n.y - (M + ym * G)) < 1);
+    cerca('17 R1y', en(2, 3).reaccion.y, 22.5, 1e-6);
+    cerca('17 R3x', en(8, 3).reaccion.x, 36.25, 1e-6);
+    cerca('17 R3y', en(8, 3).reaccion.y, 75, 1e-6);
+    cerca('17 R5x', en(16, 7).reaccion.x, -36.25, 1e-6);
+    cerca('17 R5y', en(16, 7).reaccion.y, 72.5, 1e-6);
+    const rep = sandbox.__reporte;
+    const contiene = (txt) => rep.includes(txt) ? 1 : 0;
+    cerca('17 informe despiece', contiene('Despiece de la Estructura'), 1);
+    cerca('17 informe tramo 3', contiene('Tramo 3'), 1);
+    cerca('17 informe fuerza rotula 22,5', contiene('Fy = 22.50 kN'), 1);
+    cerca('17 informe q continua 12 m', contiene('entre (0.00, 0.00) y (12.00, 0.00)'), 1);
+    cerca('17 informe equilibrios tramo',
+        (rep.match(/Equilibrio del tramo/g) || []).length, 3);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);

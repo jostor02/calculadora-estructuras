@@ -597,6 +597,25 @@ canvas.addEventListener('click', function (event) {
     // Herramienta RÓTULA: libera el giro en el extremo de barra más cercano
     // al clic. Es una articulación estructural real (momento cero ahí).
     if (herramientaActual === 'rotula') {
+        // Clic justo en un nudo: es un punto de articulacion, se articulan
+        // todas las barras que llegan a el (o se desarticulan si ya lo
+        // estaban). Asi no importa que barra se senale en una esquina.
+        const nodoClic = nodos.find(n =>
+            Math.hypot(n.x - x, n.y - y) < 14);
+        if (nodoClic) {
+            const extremos = [];
+            barras.forEach(b => {
+                if (b.esCable) return;
+                if (b.n1 === nodoClic) extremos.push([b, 'rotulaN1']);
+                if (b.n2 === nodoClic) extremos.push([b, 'rotulaN2']);
+            });
+            if (extremos.length) {
+                const todas = extremos.every(([b, k]) => b[k]);
+                extremos.forEach(([b, k]) => { b[k] = !todas; });
+                dibujar();
+                return;
+            }
+        }
         let pt = obtenerPuntoEnBarra(x, y);
         if (pt && !pt.barra.esCable) {
             const Lpx = Math.hypot(pt.barra.n2.x - pt.barra.n1.x,
@@ -1583,8 +1602,12 @@ function obtenerSubestructuras() {
             nodosSub.add(b.n2);
             [b.n1, b.n2].forEach(nodo => {
                 if (nodo.esCorteVirtual) return;
+                const rotulado = (bv) =>
+                    (bv.n1 === nodo && bv.rotulaN1) || (bv.n2 === nodo && bv.rotulaN2);
+                if (rotulado(b)) return; // la rotula separa los tramos
                 barrasVista.forEach(otra => {
-                    if (!barrasVisitadas.has(otra) && (otra.n1 === nodo || otra.n2 === nodo)) {
+                    if (!barrasVisitadas.has(otra) &&
+                        (otra.n1 === nodo || otra.n2 === nodo) && !rotulado(otra)) {
                         cola.push(otra);
                     }
                 });
@@ -1592,6 +1615,9 @@ function obtenerSubestructuras() {
         }
         subestructuras.push({ barras: barrasSub, nodos: Array.from(nodosSub) });
     });
+    // Orden de lectura: de izquierda a derecha, como se resuelve a mano
+    subestructuras.sort((a, b) =>
+        Math.min(...a.nodos.map(n => n.x)) - Math.min(...b.nodos.map(n => n.x)));
     return subestructuras;
 }
 
@@ -1648,7 +1674,7 @@ function cargasParaTramo(sub, puntualesGlobales, distribuidasGlobales) {
 //  Convenio: momentos positivos en sentido antihorario.
 // ================================================================
 
-function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, tituloCtx, esTramo = false) {
+function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, tituloCtx, esTramo = false, fuerzasCorte = []) {
     if (nodosCtx.length === 0) return "";
 
     const apoyos = nodosCtx.filter(n => n.apoyo).sort((a, b) => a.x - b.x);
@@ -1691,7 +1717,21 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
         }
     });
 
-    distribuidasCtx.forEach((fd, idx) => {
+    // Distribuidas contiguas con la misma q se muestran como una sola
+    // carga continua (la q de 12 m no son tres cargas, es una).
+    const distribuidasFusionadas = [];
+    [...distribuidasCtx]
+        .sort((a, b) => (a.p1.x + a.p1.y) - (b.p1.x + b.p1.y))
+        .forEach(fd => {
+            const ult = distribuidasFusionadas[distribuidasFusionadas.length - 1];
+            const contigua = ult && Math.abs(ult.q2 - fd.q1) < 1e-9 &&
+                Math.hypot(ult.p2.x - fd.p1.x, ult.p2.y - fd.p1.y) < 1 &&
+                Math.abs((ult.p2.x - ult.p1.x) * (fd.p2.y - fd.p1.y) -
+                         (ult.p2.y - ult.p1.y) * (fd.p2.x - fd.p1.x)) < 1;
+            if (contigua) { ult.p2 = fd.p2; ult.q2 = fd.q2; }
+            else distribuidasFusionadas.push({ ...fd });
+        });
+    distribuidasFusionadas.forEach((fd, idx) => {
         const anguloBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
         const anguloFuerza = anguloBarra + Math.PI / 2;
         const longitudCarga = Math.sqrt((fd.p2.x - fd.p1.x) ** 2 + (fd.p2.y - fd.p1.y) ** 2) / GRID_SIZE;
@@ -1805,11 +1845,32 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
                 </tr>${filas}</table>` : ''}`;
     }
 
+    let corteHTML = "";
+    let sumaCx = 0, sumaCy = 0, sumaCm = 0;
+    if (fuerzasCorte.length) {
+        const filasCorte = fuerzasCorte.map(f => {
+            sumaCx += f.Fx; sumaCy += f.Fy;
+            sumaCm += relX(f.x) * f.Fy - relY(f.y) * f.Fx + f.M;
+            return `<li>▪️ ${f.esRotula ? 'Rótula' : 'Corte'} en (${fmt(relX(f.x))}, ${fmt(relY(f.y))}) m:
+                la parte separada ejerce sobre este tramo
+                <strong>Fx = ${fmt(f.Fx)} kN</strong>, <strong>Fy = ${fmt(f.Fy)} kN</strong>${f.esRotula ? ', M = 0' : `, M = ${fmt(f.M)} kN·m`}</li>`;
+        }).join('');
+        corteHTML = `
+            <div class="paso-texto">
+                <strong>📌 Fuerzas en las rótulas / cortes</strong> (acción–reacción con el tramo vecino: en el tramo de al lado van cambiadas de signo).
+                <ul style="list-style: none; padding-left: 0;">${filasCorte}</ul>
+            </div>`;
+    }
+    const verifTramoFx = verifFx + sumaCx;
+    const verifTramoFy = verifFy + sumaCy;
+    const verifTramoM = verifM + sumaCm;
+    const equilibrioTramoOk = Math.abs(verifTramoFx) < 1e-6 &&
+        Math.abs(verifTramoFy) < 1e-6 && Math.abs(verifTramoM) < 1e-6;
     const verifHTML = esTramo ? `
         <div style="margin-top: 20px; padding: 12px; background: #f0f4f8; border-radius: 4px; font-size: 15px;">
-            <strong>🔍 Nota del tramo:</strong> este tramo por sí solo no tiene por qué equilibrarse
-            solo con sus apoyos, porque en los cortes actúan los esfuerzos internos (N, V, M)
-            de la parte separada, que se ven en los diagramas.
+            <strong>🔍 Equilibrio del tramo</strong> (apoyos + cargas + fuerzas en rótulas/cortes):<br>
+            ΣFx = ${verifTramoFx.toFixed(3)} kN &nbsp;|&nbsp; ΣFy = ${verifTramoFy.toFixed(3)} kN &nbsp;|&nbsp; ΣM = ${verifTramoM.toFixed(3)} kN·m
+            &nbsp; ${equilibrioTramoOk ? '✅ Equilibrio cumplido' : '⚠️ Revisar resultados'}
         </div>` : `
         <div style="margin-top: 20px; padding: 12px; background: #f0f4f8; border-radius: 4px; font-size: 15px;">
             <strong>🔍 Verificación de equilibrio global:</strong><br>
@@ -1824,6 +1885,7 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
             ${textoCargas}
             ${descomposicionHTML}
             ${ecuacionesHTML}
+            ${corteHTML}
             ${verifHTML}
             <div class="paso-texto" style="margin-top: 15px; font-style: italic; color: #7f8c8d;">
                 * Valores obtenidos del análisis matricial (método de la rigidez), con E, A e I iguales en todas las barras.
@@ -1835,20 +1897,65 @@ function generarBloqueCalculoHTML(nodosCtx, puntualesCtx, distribuidasCtx, titul
 //  GENERAR REPORTE HTML – CON TRES DIAGRAMAS INDEPENDIENTES SOBRE LA ESTRUCTURA
 // ================================================================
 
+// Fuerzas que la parte separada ejerce sobre un tramo en sus rotulas
+// y cortes, a partir de los esfuerzos N/V/M del calculo global.
+function fuerzasEnCortes(sub, globalBarras, datosDiagramas) {
+    const fuerzas = [];
+    const origenesSub = new Set(sub.barras.map(bv => bv._origen));
+    sub.barras.forEach(bv => {
+        const idx = globalBarras.indexOf(bv._origen);
+        const datos = (datosDiagramas || []).find(d => d.indice === idx);
+        if (!datos) return;
+        const dx = bv._origen.n2.x - bv._origen.n1.x;
+        const dy = bv._origen.n2.y - bv._origen.n1.y;
+        const Lpx = Math.hypot(dx, dy);
+        if (!Lpx) return;
+        // Ejes locales fisicos: x segun la barra, y girado +90 grados
+        const ex = [dx / Lpx, -dy / Lpx];
+        const ey = [dy / Lpx, dx / Lpx];
+        const extremos = [
+            { t: bv._tMin, nodo: bv.n1, esInicio: true, rotulada: !!bv.rotulaN1 },
+            { t: bv._tMax, nodo: bv.n2, esInicio: false, rotulada: !!bv.rotulaN2 }
+        ];
+        extremos.forEach(ext => {
+            if (ext.nodo.apoyo) return; // ahi ya esta la reaccion
+            const nodoReal = ext.esInicio ? bv._origen.n1 : bv._origen.n2;
+            const conectaFuera = globalBarras.some(b =>
+                !origenesSub.has(b) && (b.n1 === nodoReal || b.n2 === nodoReal));
+            const esFrontera = ext.nodo.esCorteVirtual || ext.rotulada || conectaFuera;
+            if (!esFrontera) return;
+            const x = ext.t * datos.longitud;
+            const pts = datos.puntos.filter(pt => Math.abs(pt.x - x) < 1e-6);
+            if (!pts.length) return;
+            const pt = ext.esInicio ? pts[pts.length - 1] : pts[0];
+            const local = ext.esInicio ? [-pt.N, pt.V] : [pt.N, -pt.V];
+            fuerzas.push({
+                x: ext.nodo.x, y: ext.nodo.y,
+                Fx: local[0] * ex[0] + local[1] * ey[0],
+                Fy: local[0] * ex[1] + local[1] * ey[1],
+                M: ext.esInicio ? -pt.M : pt.M,
+                esRotula: ext.rotulada
+            });
+        });
+    });
+    return fuerzas;
+}
+
 function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
     const ventanaReporte = window.open('', '_blank');
 
     let htmlDespiece = "";
     let separadoresPresentes = separadores.length > 0;
+    let hayRotulas = barras.some(b => b.rotulaN1 || b.rotulaN2);
     let htmlEcuacionesGlobales = "";
 
-    if (separadoresPresentes) {
+    if (separadoresPresentes || hayRotulas) {
         let subs = obtenerSubestructuras();
         if (subs.length > 1) {
             htmlDespiece += `
                 <h2>2. Despiece de la Estructura (Análisis por Tramos)</h2>
                 <div class="paso-texto" style="border-left: 4px solid #9b59b6; padding-left: 15px; background: #f4ecf7;">
-                    <strong>Se han colocado separadores de estructura.</strong> Se divide en ${subs.length} tramos para su cálculo por separado.
+                    <strong>La estructura se despieza por sus rótulas${separadoresPresentes ? ' y separadores' : ''}.</strong> Se divide en ${subs.length} tramos para su cálculo por separado, como se resuelve a mano: cada tramo con sus cargas, sus apoyos y las fuerzas que le transmiten los tramos vecinos en las rótulas.
                 </div>
             `;
 
@@ -1867,7 +1974,8 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
                 if (typeof dibujar === 'function') dibujar();
 
                 let imgTramo = obtenerImagenRecortada(false);
-                let calculosTramo = generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, `Tramo ${i + 1}`, true);
+                let calculosTramo = generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, `Tramo ${i + 1}`, true,
+                    fuerzasEnCortes(sub, globalBarras, datosDiagramas));
 
                 htmlDespiece += `
                     <h3 style="color: #8e44ad; margin-bottom: 0; margin-top: 25px;">Tramo ${i + 1}</h3>
@@ -1884,6 +1992,16 @@ function generarReporteHTML(imgEnunciado, imgResultados, datosDiagramas) {
             fuerzasDistribuidas = globalDistribuidas;
 
             if (typeof dibujar === 'function') dibujar();
+
+            htmlEcuacionesGlobales = `
+                <h3 style="color: #8e44ad; margin-top: 25px;">Comprobación de la estructura completa</h3>
+                ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
+            `;
+        } else {
+            htmlEcuacionesGlobales = `
+                <h2>2. Planteamiento de Ecuaciones de Equilibrio</h2>
+                ${generarBloqueCalculoHTML(nodos, fuerzasPuntuales, fuerzasDistribuidas, "la Estructura Completa")}
+            `;
         }
     } else {
         htmlEcuacionesGlobales = `
