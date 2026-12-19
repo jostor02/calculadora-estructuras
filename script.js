@@ -535,7 +535,14 @@ canvas.addEventListener('click', function (event) {
 
     if (herramientaActual === 'nodo') {
         if (!nodoExistente) {
-            nodos.push({ x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 });
+            const nuevo = { x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 };
+            nodos.push(nuevo);
+            // Si el nodo cae sobre una barra existente, la parte en dos
+            // en ese punto (asi se puede poner luego una rotula ahi).
+            const pt = obtenerPuntoEnBarra(snappedX, snappedY);
+            if (pt && pt.t > 0.02 && pt.t < 0.98) {
+                dividirBarraEnPunto(pt.barra, pt.x, pt.y, nuevo);
+            }
         }
         dibujar();
         return;
