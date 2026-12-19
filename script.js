@@ -29,6 +29,9 @@ let nodoSeleccionado = null;
 let puntoInicioDistribuida = null;
 let puntosCurva = [];
 let posicionRaton = null;
+let seleccionMultiple = { nodos: [], barras: [], puntuales: [], distribuidas: [], separadores: [] };
+let rectanguloSeleccion = null;
+let suprimirClic = false;
 let elementoSeleccionadoUI = null;
 
 let pendienteFuerzaPuntual = null;
@@ -36,7 +39,7 @@ let pendienteFuerzaDistribuida = null;
 
 // --- FUNCIONES DE HERRAMIENTAS --- (sin cambios)
 const AYUDA_HERRAMIENTA = {
-    'seleccionar': 'Haz clic en un elemento para verlo o editarlo.',
+    'seleccionar': 'Haz clic en un elemento para verlo o editarlo. Arrastra para seleccionar varias cosas y pulsa Supr para borrarlas.',
     'nodo': 'Haz clic para poner un nodo. Si cae sobre una barra, la parte en dos ahi.',
     'barra': 'Haz clic en el nodo inicial y luego en el final. Si la barra va casi horizontal o vertical, se endereza sola.',
     'cable': 'Haz clic en el nodo inicial y luego en el final del cable.',
@@ -253,6 +256,10 @@ function mostrarEditorElemento() {
                 <label>q2 (kN/m):</label>
                 <input type="number" id="edit-fd-q2" value="${datos.q2}">
             </div>
+            <div class="modal-grupo">
+                <label>Vertical, por metro horizontal:</label>
+                <input type="checkbox" id="edit-fd-proyeccion" ${datos.proyeccionHorizontal ? 'checked' : ''}>
+            </div>
         `;
     } else if (tipo === 'separador') {
         html = `
@@ -340,6 +347,7 @@ function guardarCambiosElemento() {
         const q2 = parseFloat(document.getElementById('edit-fd-q2').value);
         if (!isNaN(q1)) datos.q1 = q1;
         if (!isNaN(q2)) datos.q2 = q2;
+        datos.proyeccionHorizontal = !!document.getElementById('edit-fd-proyeccion').checked;
     }
 
     cerrarModal('modal-edicion');
@@ -435,12 +443,27 @@ function buscarElementoCercano(x, y) {
     let sep = separadores.find(s => Math.sqrt((s.x - x) ** 2 + (s.y - y) ** 2) < 15);
     if (sep) return { tipo: 'separador', datos: sep };
 
-    let fp = fuerzasPuntuales.find(f => Math.sqrt((f.x - x) ** 2 + (f.y - y) ** 2) < 15);
+    // Fuerzas: se pueden clicar en cualquier punto de su dibujo.
+    const distSegmento = (px, py, ax, ay, bx, by) => {
+        const dx = bx - ax, dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+        return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    };
+    let fp = fuerzasPuntuales.find(f => {
+        const angBarra = Math.atan2(f.barra.n2.y - f.barra.n1.y, f.barra.n2.x - f.barra.n1.x);
+        const ang = angBarra + Math.PI / 2 + f.angulo * Math.PI / 180;
+        const sx = f.x - Math.cos(ang) * 45, sy = f.y - Math.sin(ang) * 45;
+        return distSegmento(x, y, sx, sy, f.x, f.y) < 14;
+    });
     if (fp) return { tipo: 'fp', datos: fp };
 
     let fd = fuerzasDistribuidas.find(f => {
-        let mx = (f.p1.x + f.p2.x) / 2, my = (f.p1.y + f.p2.y) / 2;
-        return Math.sqrt((mx - x) ** 2 + (my - y) ** 2) < 30;
+        if (distSegmento(x, y, f.p1.x, f.p1.y, f.p2.x, f.p2.y) < 45) return true;
+        const yTop = Math.min(f.p1.y, f.p2.y) - 40;
+        return f.proyeccionHorizontal
+            && x >= Math.min(f.p1.x, f.p2.x) - 10 && x <= Math.max(f.p1.x, f.p2.x) + 10
+            && y >= yTop - 10 && y <= Math.max(f.p1.y, f.p2.y) + 10;
     });
     if (fd) return { tipo: 'fd', datos: fd };
 
@@ -551,6 +574,8 @@ canvas.addEventListener('click', function (event) {
     );
 
     if (herramientaActual === 'seleccionar') {
+        if (suprimirClic) { suprimirClic = false; return; }
+        seleccionMultiple = { nodos: [], barras: [], puntuales: [], distribuidas: [], separadores: [] };
         elementoSeleccionadoUI = buscarElementoCercano(x, y);
         if (elementoSeleccionadoUI) {
             abrirModal('modal-edicion');
@@ -892,7 +917,7 @@ function dibujarFuerzas() {
         let dirBox = (f.q1 >= 0 || f.q2 >= 0) ? 1 : -1;
         let h1 = Math.abs(f.q1) * factor * dirBox;
         let h2 = Math.abs(f.q2) * factor * dirBox;
-        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f);
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f) || seleccionMultiple.distribuidas.includes(f) || seleccionMultiple.puntuales.includes(f);
         ctx.save();
         ctx.fillStyle = esSeleccionada ? 'rgba(230, 126, 34, 0.3)' : 'rgba(142, 68, 173, 0.2)';
         ctx.strokeStyle = esSeleccionada ? '#d35400' : '#8e44ad';
@@ -931,7 +956,7 @@ function dibujarFuerzas() {
         let dy = f.barra.n2.y - f.barra.n1.y;
         let anguloBarra = Math.atan2(dy, dx);
         let anguloFuerza = anguloBarra + Math.PI / 2 + (f.angulo * Math.PI / 180);
-        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f);
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === f) || seleccionMultiple.distribuidas.includes(f) || seleccionMultiple.puntuales.includes(f);
         let length = f.magnitud >= 0 ? 45 : -45;
         let startX = f.x - Math.cos(anguloFuerza) * length;
         let startY = f.y - Math.sin(anguloFuerza) * length;
@@ -1108,8 +1133,8 @@ function dibujarEntornoReporte(mostrarReacciones = false) {
 
     nodos.forEach(nodo => {
         ctx.beginPath();
-        ctx.arc(nodo.x, nodo.y, 6, 0, Math.PI * 2);
-        ctx.fillStyle = '#e74c3c';
+        ctx.arc(nodo.x, nodo.y, seleccionMultiple.nodos.includes(nodo) ? 10 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = seleccionMultiple.nodos.includes(nodo) ? '#f39c12' : '#e74c3c';
         ctx.strokeStyle = '#c0392b';
         ctx.fill();
         ctx.lineWidth = 2;
@@ -1131,6 +1156,20 @@ function dibujarEntornoReporte(mostrarReacciones = false) {
     });
 
     dibujarFuerzas();
+
+    if (rectanguloSeleccion) {
+        const r = rectanguloSeleccion;
+        ctx.save();
+        ctx.strokeStyle = '#2980b9';
+        ctx.fillStyle = 'rgba(52, 152, 219, 0.15)';
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1.5;
+        const rx = Math.min(r.x1, r.x2), ry = Math.min(r.y1, r.y2);
+        const rw = Math.abs(r.x2 - r.x1), rh = Math.abs(r.y2 - r.y1);
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
+    }
 
     // NO se dibuja la grilla ni cotas en el reporte para que la imagen sea limpia
 
@@ -1225,7 +1264,7 @@ function dibujar() {
 
     // Resto del dibujo (barras, nodos, apoyos, fuerzas, etc.)
     barras.forEach(barra => {
-        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === barra);
+        let esSeleccionada = (elementoSeleccionadoUI && elementoSeleccionadoUI.datos === barra) || seleccionMultiple.barras.includes(barra);
         ctx.save();
         if (barra.esCable) {
             let inactivo = barra.activoCable === false;
@@ -3345,4 +3384,101 @@ function resultanteDistribuida(fd) {
     const angBarra = Math.atan2(fd.barra.n2.y - fd.barra.n1.y, fd.barra.n2.x - fd.barra.n1.x);
     const ang = angBarra + Math.PI / 2;
     return { R, fx: R * Math.cos(ang), fy: -R * Math.sin(ang), L };
+}
+
+// --- Seleccion por arrastre (como en AutoCAD) y borrado ---
+function borrarSeleccionMultiple() {
+    const sel = seleccionMultiple;
+    if (!sel.nodos.length && !sel.barras.length && !sel.puntuales.length
+        && !sel.distribuidas.length && !sel.separadores.length) return false;
+    barras = barras.filter(b => !sel.barras.includes(b)
+        && !sel.nodos.includes(b.n1) && !sel.nodos.includes(b.n2));
+    nodos = nodos.filter(n => !sel.nodos.includes(n));
+    fuerzasPuntuales = fuerzasPuntuales.filter(f => !sel.puntuales.includes(f));
+    fuerzasDistribuidas = fuerzasDistribuidas.filter(f => !sel.distribuidas.includes(f));
+    separadores = separadores.filter(s => !sel.separadores.includes(s));
+    limpiarFuerzasHuerfanas();
+    seleccionMultiple = { nodos: [], barras: [], puntuales: [], distribuidas: [], separadores: [] };
+    elementoSeleccionadoUI = null;
+    dibujar();
+    return true;
+}
+
+function borrarTodo() {
+    nodos = []; barras = [];
+    fuerzasPuntuales = []; fuerzasDistribuidas = []; separadores = [];
+    nodoSeleccionado = null; puntoInicioDistribuida = null; puntosCurva = [];
+    elementoSeleccionadoUI = null;
+    seleccionMultiple = { nodos: [], barras: [], puntuales: [], distribuidas: [], separadores: [] };
+    ultimoCalculo = null;
+    dibujar();
+}
+
+document.getElementById('btn-borrar-todo').addEventListener('click', () => {
+    if (typeof confirm === 'function'
+        && !confirm('¿Borrar toda la estructura y empezar de cero?')) return;
+    borrarTodo();
+});
+
+canvas.addEventListener('mousedown', function (event) {
+    if (herramientaActual !== 'seleccionar') return;
+    const rect = canvas.getBoundingClientRect();
+    const escalaX = rect.width ? canvas.width / rect.width : 1;
+    const escalaY = rect.height ? canvas.height / rect.height : 1;
+    const x = (event.clientX - rect.left) * escalaX;
+    const y = (event.clientY - rect.top) * escalaY;
+    rectanguloSeleccion = { x1: x, y1: y, x2: x, y2: y };
+});
+canvas.addEventListener('mousemove', function (event) {
+    if (!rectanguloSeleccion) return;
+    const rect = canvas.getBoundingClientRect();
+    const escalaX = rect.width ? canvas.width / rect.width : 1;
+    const escalaY = rect.height ? canvas.height / rect.height : 1;
+    rectanguloSeleccion.x2 = (event.clientX - rect.left) * escalaX;
+    rectanguloSeleccion.y2 = (event.clientY - rect.top) * escalaY;
+    dibujar();
+});
+canvas.addEventListener('mouseup', function () {
+    if (!rectanguloSeleccion) return;
+    const r = rectanguloSeleccion;
+    rectanguloSeleccion = null;
+    if (Math.abs(r.x2 - r.x1) < 8 && Math.abs(r.y2 - r.y1) < 8) return;
+    suprimirClic = true;
+    const minX = Math.min(r.x1, r.x2), maxX = Math.max(r.x1, r.x2);
+    const minY = Math.min(r.y1, r.y2), maxY = Math.max(r.y1, r.y2);
+    const dentro = (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+    seleccionMultiple = {
+        nodos: nodos.filter(n => dentro(n.x, n.y)),
+        barras: barras.filter(b => dentro(b.n1.x, b.n1.y) || dentro(b.n2.x, b.n2.y)
+            || dentro((b.n1.x + b.n2.x) / 2, (b.n1.y + b.n2.y) / 2)),
+        puntuales: fuerzasPuntuales.filter(f => dentro(f.x, f.y)),
+        distribuidas: fuerzasDistribuidas.filter(f =>
+            dentro(f.p1.x, f.p1.y) || dentro(f.p2.x, f.p2.y)
+            || dentro((f.p1.x + f.p2.x) / 2, (f.p1.y + f.p2.y) / 2)),
+        separadores: separadores.filter(s => dentro(s.x, s.y))
+    };
+    elementoSeleccionadoUI = null;
+    dibujar();
+});
+
+if (document.addEventListener) {
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+        const destino = event.target;
+        if (destino && ['INPUT', 'TEXTAREA', 'SELECT'].includes(destino.tagName)) return;
+        if (borrarSeleccionMultiple()) return;
+        if (elementoSeleccionadoUI) {
+            const { tipo, datos } = elementoSeleccionadoUI;
+            if (tipo === 'nodo') {
+                barras = barras.filter(b => b.n1 !== datos && b.n2 !== datos);
+                nodos = nodos.filter(n => n !== datos);
+            } else if (tipo === 'barra') barras = barras.filter(b => b !== datos);
+            else if (tipo === 'fp') fuerzasPuntuales = fuerzasPuntuales.filter(f => f !== datos);
+            else if (tipo === 'fd') fuerzasDistribuidas = fuerzasDistribuidas.filter(f => f !== datos);
+            else if (tipo === 'separador') separadores = separadores.filter(s => s !== datos);
+            limpiarFuerzasHuerfanas();
+            elementoSeleccionadoUI = null;
+            dibujar();
+        }
+    });
 }

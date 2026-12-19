@@ -21,7 +21,8 @@ function canvasStub() {
         addEventListener: (ev, fn) => { listeners[ev] = fn; },
         getBoundingClientRect: () => ({ left: 0, top: 0 }),
         toDataURL: () => 'data:image/png;base64,',
-        clic: (x, y) => listeners.click({ clientX: x, clientY: y })
+        clic: (x, y) => listeners.click({ clientX: x, clientY: y }),
+        raton: (ev, x, y) => listeners[ev] && listeners[ev]({ clientX: x, clientY: y })
     };
 }
 const elementos = {};
@@ -42,6 +43,7 @@ const sandbox = {
     console,
     alert: (msg) => { sandbox.__ultimoAlert = msg; },
     document: {
+        addEventListener: (ev, fn) => { sandbox.__teclas = sandbox.__teclas || {}; sandbox.__teclas[ev] = fn; },
         getElementById: (id) => (id === 'lienzo' ? lienzo : elementoStub(id)),
         querySelectorAll: () => [],
         createElement: () => canvasStub()
@@ -672,6 +674,26 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('28 H2 profesor', rep.includes('201.14') ? 1 : 0, 1);
     cerca('28 V2 profesor', rep.includes('402.27') ? 1 : 0, 1);
     cerca('28 despiece sin aviso', rep.includes('300.000') ? 0 : 1, 1);
+}
+
+// 29. Arrastrar para seleccionar y Supr; borrar todo.
+{
+    const a = nodo(0, 0, 'fijo'), b = nodo(4, 0), c = nodo(8, 0, 'fijo');
+    const b1 = barra(a, b), b2 = barra(b, c);
+    api.nodos = [a, b, c]; api.barras = [b1, b2];
+    api.fuerzasPuntuales = [puntual(b1, 2, 0, 10)];
+    api.fuerzasDistribuidas = [distribuida(b2, 0, 1, 5, 5)];
+    api.separadores = [];
+    elementoStub('btn-seleccionar').clic();
+    lienzo.raton('mousedown', M - 10, M + 7 * G);
+    lienzo.raton('mousemove', M + 5 * G, M + 9 * G);
+    lienzo.raton('mouseup', M + 5 * G, M + 9 * G);
+    sandbox.__teclas.keydown({ key: 'Delete', target: { tagName: 'BODY' } });
+    cerca('29 quedan nodos fuera del rectangulo', api.nodos.length, 1);
+    cerca('29 barras borradas', api.barras.length, 0);
+    cerca('29 fuerzas borradas', api.fuerzasPuntuales.length + api.fuerzasDistribuidas.length, 0);
+    elementoStub('btn-borrar-todo').clic();
+    cerca('29 borrar todo', api.nodos.length, 0);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
