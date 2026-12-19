@@ -27,6 +27,7 @@ let separadores = [];
 let herramientaActual = 'seleccionar';
 let nodoSeleccionado = null;
 let puntoInicioDistribuida = null;
+let puntosCurva = [];
 let elementoSeleccionadoUI = null;
 
 let pendienteFuerzaPuntual = null;
@@ -38,7 +39,8 @@ const AYUDA_HERRAMIENTA = {
     'nodo': 'Haz clic para poner un nodo. Si cae sobre una barra, la parte en dos ahi.',
     'barra': 'Haz clic en el nodo inicial y luego en el final de la barra.',
     'cable': 'Haz clic en el nodo inicial y luego en el final del cable.',
-    'rotula': 'Haz clic en cualquier punto de la barra: si es en mitad, la parte ahi y pone la rotula (tipo Gerber). Junto a un extremo, articula ese extremo; otro clic ahi la quita.',
+    'barra-curva': 'Tres clics: inicio del arco, final del arco y un punto por el que pasa la curva.',
+    'rotula': 'Haz clic en cualquier punto de la barra: si es en mitad, la parte ahi y pone la rotula (tipo Gerber). En un nudo con varias barras se abre una lista para elegir cuales se articulan. Junto a un extremo, articula solo ese extremo.',
     'separador': 'Haz clic sobre una barra para marcar un corte del despiece. No cambia el calculo.',
     'fijo': 'Haz clic en un nodo para poner o quitar el apoyo fijo.',
     'movil': 'Haz clic en un nodo para poner o quitar el apoyo movil.',
@@ -52,6 +54,7 @@ function cambiarHerramienta(herramienta, botonID) {
     if (ayuda) ayuda.textContent = AYUDA_HERRAMIENTA[herramienta] || '';
     nodoSeleccionado = null;
     puntoInicioDistribuida = null;
+    puntosCurva = [];
     elementoSeleccionadoUI = null;
 
     document.querySelectorAll('.btn-herramienta').forEach(btn => btn.classList.remove('activo'));
@@ -66,6 +69,7 @@ document.getElementById('btn-seleccionar').addEventListener('click', () => cambi
 document.getElementById('btn-nodo').addEventListener('click', () => cambiarHerramienta('nodo', 'btn-nodo'));
 document.getElementById('btn-barra').addEventListener('click', () => cambiarHerramienta('barra', 'btn-barra'));
 document.getElementById('btn-cable').addEventListener('click', () => cambiarHerramienta('cable', 'btn-cable'));
+document.getElementById('btn-barra-curva').addEventListener('click', () => cambiarHerramienta('barra-curva', 'btn-barra-curva'));
 document.getElementById('btn-rotula').addEventListener('click', () => cambiarHerramienta('rotula', 'btn-rotula'));
 document.getElementById('btn-separador').addEventListener('click', () => cambiarHerramienta('separador', 'btn-separador'));
 document.getElementById('btn-fijo').addEventListener('click', () => cambiarHerramienta('fijo', 'btn-fijo'));
@@ -156,6 +160,8 @@ function limpiarFuerzasHuerfanas() {
 
 // --- EDITOR DINÁMICO EN EL MODAL DE EDICIÓN (sin cambios) ---
 function mostrarEditorElemento() {
+    const btnEliminar = document.getElementById('btn-eliminar-elemento');
+    if (btnEliminar) btnEliminar.style.display = '';
     const contenedor = document.getElementById('contenido-editor');
     if (!contenedor) {
         console.error('No se encontró el contenedor #contenido-editor');
@@ -594,6 +600,24 @@ canvas.addEventListener('click', function (event) {
         return;
     }
 
+    // Herramienta BARRA CURVA: tres clics (inicio, final, punto de paso).
+    // Se crea como cadena de tramos rectos cortos unidos rigidamente,
+    // que es como se calcula un arco a mano por rebanadas.
+    if (herramientaActual === 'barra-curva') {
+        let nodoDestino = nodoExistente;
+        if (!nodoDestino) {
+            nodoDestino = { x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 };
+            nodos.push(nodoDestino);
+        }
+        puntosCurva.push(nodoDestino);
+        if (puntosCurva.length === 3) {
+            crearBarraCurva(puntosCurva[0], puntosCurva[1], puntosCurva[2]);
+            puntosCurva = [];
+        }
+        dibujar();
+        return;
+    }
+
     // Herramienta RÓTULA: libera el giro en el extremo de barra más cercano
     // al clic. Es una articulación estructural real (momento cero ahí).
     if (herramientaActual === 'rotula') {
@@ -609,6 +633,12 @@ canvas.addEventListener('click', function (event) {
                 if (b.n1 === nodoClic) extremos.push([b, 'rotulaN1']);
                 if (b.n2 === nodoClic) extremos.push([b, 'rotulaN2']);
             });
+            if (extremos.length > 2) {
+                // Nudo con varias barras: elegir cuales se articulan.
+                // P. ej. viga continua con una pata articulada y otra rigida.
+                mostrarEditorRotulasNodo(nodoClic, extremos);
+                return;
+            }
             if (extremos.length) {
                 const todas = extremos.every(([b, k]) => b[k]);
                 extremos.forEach(([b, k]) => { b[k] = !todas; });
@@ -1259,10 +1289,14 @@ function conectarNodosAislados() {
     while (cambios && iter < MAX_ITER) {
         cambios = false;
         iter++;
-        let nodosAislados = nodos.filter(n => !barras.some(b => b.n1 === n || b.n2 === n));
-        for (let nodo of nodosAislados) {
+        // Cualquier nodo que caiga sobre una barra la parte en ese punto,
+        // aunque el nodo ya este conectado a otra barra (p. ej. la pata
+        // que llega a mitad de la viga: si no, viga y pata quedan
+        // desconectadas y la estructura sale inestable).
+        for (let nodo of nodos) {
             let pt = obtenerPuntoEnBarra(nodo.x, nodo.y);
-            if (pt && pt.t > 0.02 && pt.t < 0.98) {
+            if (pt && pt.barra.n1 !== nodo && pt.barra.n2 !== nodo
+                && pt.t > 0.02 && pt.t < 0.98) {
                 dividirBarraEnPunto(pt.barra, pt.x, pt.y, nodo);
                 cambios = true;
                 break;
@@ -3127,4 +3161,75 @@ function calcularGHTDibujo() {
         if (destino.scrollIntoView) destino.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     return { CE, GHE, CI, GLI, GHI, GHT, solidos, articuladas };
+}
+
+// Arco por tres puntos: circunferencia que pasa por inicio, final y el
+// punto de paso, troceada en tramos rectos de unos 0,5 m.
+function crearBarraCurva(nInicio, nFinal, nPaso) {
+    const ax = nInicio.x, ay = nInicio.y, bx = nFinal.x, by = nFinal.y;
+    const cx0 = nPaso.x, cy0 = nPaso.y;
+    const d = 2 * (ax * (by - cy0) + bx * (cy0 - ay) + cx0 * (ay - by));
+    if (Math.abs(d) < 1e-6) {
+        // Puntos alineados: barra recta normal.
+        barras.push({ n1: nInicio, n2: nFinal, esCable: false,
+            rotulaN1: false, rotulaN2: false, activoCable: true });
+        return;
+    }
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx0 * cx0 + cy0 * cy0;
+    const ox = (a2 * (by - cy0) + b2 * (cy0 - ay) + c2 * (ay - by)) / d;
+    const oy = (a2 * (cx0 - bx) + b2 * (ax - cx0) + c2 * (bx - ax)) / d;
+    const R = Math.hypot(ax - ox, ay - oy);
+    const ang = (x, y) => Math.atan2(y - oy, x - ox);
+    let aIni = ang(ax, ay), aFin = ang(bx, by), aPaso = ang(cx0, cy0);
+    // Recorrido de inicio a final pasando por el punto de paso.
+    const normalizar = (a) => ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    let barrido = normalizar(aFin - aIni);
+    if (normalizar(aPaso - aIni) > barrido) barrido -= 2 * Math.PI;
+    const longitudArco = Math.abs(barrido) * R / GRID_SIZE;
+    const tramos = Math.max(4, Math.round(longitudArco / 0.5));
+    let anterior = nInicio;
+    for (let i = 1; i < tramos; i++) {
+        const a = aIni + barrido * i / tramos;
+        const nodo = { x: ox + R * Math.cos(a), y: oy + R * Math.sin(a),
+            apoyo: null, anguloApoyo: 0 };
+        nodos.push(nodo);
+        barras.push({ n1: anterior, n2: nodo, esCable: false,
+            rotulaN1: false, rotulaN2: false, activoCable: true, esCurva: true });
+        anterior = nodo;
+    }
+    barras.push({ n1: anterior, n2: nFinal, esCable: false,
+        rotulaN1: false, rotulaN2: false, activoCable: true, esCurva: true });
+    // El nodo del punto de paso solo era una referencia.
+    if (!barras.some(b => b.n1 === nPaso || b.n2 === nPaso) && !nPaso.apoyo) {
+        nodos = nodos.filter(n => n !== nPaso);
+    }
+}
+
+// Lista para elegir que barras se articulan en un nudo con varias barras.
+function mostrarEditorRotulasNodo(nodo, extremos) {
+    const coord = (n) => `(${((n.x - MARGIN) / GRID_SIZE).toFixed(1)}, ${((n.y - MARGIN) / GRID_SIZE).toFixed(1)})`;
+    const contenido = document.getElementById('contenido-editor');
+    if (!contenido) return;
+    contenido.innerHTML = `
+        <p><strong>Rótulas en el nudo ${coord(nodo)}</strong></p>
+        <p style="font-size:13px;color:#555;">Marca solo las barras que van articuladas en este nudo.
+        Las que dejes sin marcar quedan rígidas entre sí (por ejemplo, una viga continua
+        con una pata articulada y la otra rígida).</p>` +
+        extremos.map(([b, k], i) => {
+            const otro = k === 'rotulaN1' ? b.n2 : b.n1;
+            return `<div class="modal-grupo">
+                <label>Barra hacia ${coord(otro)}:</label>
+                <input type="checkbox" id="rotula-nodo-${i}" ${b[k] ? 'checked' : ''}>
+            </div>`;
+        }).join('');
+    extremos.forEach(([b, k], i) => {
+        const casilla = document.getElementById('rotula-nodo-' + i);
+        if (!casilla || !casilla.addEventListener) return;
+        const aplicar = () => { b[k] = !!casilla.checked; dibujar(); };
+        casilla.addEventListener('change', aplicar);
+        casilla.addEventListener('click', aplicar);
+    });
+    const btnEliminar = document.getElementById('btn-eliminar-elemento');
+    if (btnEliminar) btnEliminar.style.display = 'none';
+    abrirModal('modal-edicion');
 }

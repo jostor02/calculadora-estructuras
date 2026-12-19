@@ -570,5 +570,61 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('22 sin rotula en apoyo GHT', g.GHT, 0);
 }
 
+// 23. Portico del ejercicio de Jose: rotula en 4, q=10 de 4 a 6.
+{
+    const n1 = nodo(0, 0, 'fijo'), n3 = nodo(3, 4), n4 = nodo(6, 4),
+          n5 = nodo(9, 4), n6 = nodo(12, 4), n2 = nodo(12, 0, 'fijo');
+    const b13 = barra(n1, n3), b34 = barra(n3, n4, { rotulaN2: true }),
+          b45 = barra(n4, n5, { rotulaN1: true }), b56 = barra(n5, n6),
+          b52 = barra(n5, n2);
+    montar([n1, n3, n4, n5, n6, n2], [b13, b34, b45, b56, b52], [],
+        [distribuida(b45, 0, 1, 10, 10), distribuida(b56, 0, 1, 10, 10)]);
+    cerca('23 calculado', api.ultimoCalculo ? 1 : 0, 1);
+    // Variante como la dibujo Jose: viga derecha de una pieza y la pata
+    // llegando a un nodo sobre la viga sin partirla.
+    const m1 = nodo(0, 0, 'fijo'), m3 = nodo(3, 4), m4 = nodo(6, 4),
+          m5 = nodo(9, 4), m6 = nodo(12, 4), m2 = nodo(12, 0, 'fijo');
+    const c13 = barra(m1, m3), c34 = barra(m3, m4, { rotulaN2: true }),
+          c46 = barra(m4, m6, { rotulaN1: true }), c52 = barra(m5, m2);
+    montar([m1, m3, m4, m5, m6, m2], [c13, c34, c46, c52], [],
+        [distribuida(c46, 0, 1, 10, 10)]);
+    cerca('23 pata sobre viga calculado', api.ultimoCalculo ? 1 : 0, 1);
+    cerca('23 viga partida en el nodo de la pata', api.barras.length, 5);
+}
+
+// 24. Viga continua con patas articuladas en el mismo nudo (ejercicio 2)
+// y 25. barra curva por tres clics.
+{
+    const n1 = nodo(0, 0, 'fijo'), n2 = nodo(11, 0, 'fijo'), n3 = nodo(8, 6),
+          n0 = nodo(0, 6), n4 = nodo(11, 6);
+    const viga1 = barra(n0, n3), viga2 = barra(n3, n4),
+          diag = barra(n1, n3), pata = barra(n3, n2);
+    api.nodos = [n1, n2, n3, n0, n4];
+    api.barras = [viga1, viga2, diag, pata];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    elementoStub('btn-rotula').clic();
+    lienzo.clic(M + 8 * G, M + 2 * G);
+    // Se abre la lista del nudo: marcar solo la diagonal (indice 2).
+    elementoStub('rotula-nodo-2').checked = true;
+    elementoStub('rotula-nodo-2').clic();
+    cerca('24 viga continua sin rotula', (viga1.rotulaN2 || viga2.rotulaN1) ? 1 : 0, 0);
+    cerca('24 diagonal articulada', diag.rotulaN2 ? 1 : 0, 1);
+    cerca('24 pata rigida', pata.rotulaN1 ? 1 : 0, 0);
+    sandbox.__reporte = '';
+    montar(api.nodos, api.barras,
+        [puntual(viga2, 11, 6, 100), puntual(viga2, 11, 6, 50, -90)],
+        [distribuida(viga1, 0, 1, 50, 50), distribuida(viga2, 0, 1, 50, 50)]);
+    cerca('24 calculado', sandbox.__reporte.includes('650') ? 1 : 0, 1);
+
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    elementoStub('btn-barra-curva').clic();
+    lienzo.clic(M + 1 * G, M + 8 * G);
+    lienzo.clic(M + 5 * G, M + 4 * G);
+    lienzo.clic(M + 2 * G, M + 5 * G);
+    cerca('25 arco creado en tramos', api.barras.length >= 8 ? 1 : 0, 1);
+    cerca('25 nodo de paso retirado', api.nodos.length, api.barras.length + 1);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
