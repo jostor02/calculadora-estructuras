@@ -375,7 +375,7 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('14 R5y', en(16, 7).reaccion.y, 72.5, 1e-6);
 }
 
-// 15. Rotula en mitad de barra: no debe liberar ningun extremo y avisa.
+// 15. Rotula en mitad de barra: parte la barra y articula ahi (Gerber).
 {
     api.nodos = []; api.barras = [];
     api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
@@ -383,13 +383,12 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     elementos['btn-barra'].clic();
     clic(2, 3); clic(8, 3);
     elementos['btn-rotula'].clic();
-    sandbox.__ultimoAlert = null;
     clic(5, 3); // mitad de la barra
-    cerca('15 rotula en mitad no libera',
-        (api.barras[0].rotulaN1 ? 1 : 0) + (api.barras[0].rotulaN2 ? 1 : 0), 0);
-    cerca('15 aviso mostrado', sandbox.__ultimoAlert ? 1 : 0, 1);
-    clic(7.75, 3); // junto al extremo derecho
-    cerca('15 rotula junto al extremo', api.barras[0].rotulaN2 ? 1 : 0, 1);
+    cerca('15 barra partida en dos', api.barras.length, 2);
+    cerca('15 nodo creado en el corte', api.nodos.length, 3);
+    cerca('15 rotula en el corte', api.barras[0].rotulaN2 ? 1 : 0, 1);
+    clic(7.75, 3); // junto al extremo derecho del segundo tramo
+    cerca('15 rotula junto al extremo', api.barras[1].rotulaN2 ? 1 : 0, 1);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);

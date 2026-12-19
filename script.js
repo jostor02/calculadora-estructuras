@@ -38,7 +38,7 @@ const AYUDA_HERRAMIENTA = {
     'nodo': 'Haz clic para poner un nodo. Si cae sobre una barra, la parte en dos ahi.',
     'barra': 'Haz clic en el nodo inicial y luego en el final de la barra.',
     'cable': 'Haz clic en el nodo inicial y luego en el final del cable.',
-    'rotula': 'Haz clic en la barra JUNTO al extremo que quieres articular (a menos de 1,5 m del nodo). Otro clic ahi la quita.',
+    'rotula': 'Haz clic en cualquier punto de la barra: si es en mitad, la parte ahi y pone la rotula (tipo Gerber). Junto a un extremo, articula ese extremo; otro clic ahi la quita.',
     'separador': 'Haz clic sobre una barra para marcar un corte del despiece. No cambia el calculo.',
     'fijo': 'Haz clic en un nodo para poner o quitar el apoyo fijo.',
     'movil': 'Haz clic en un nodo para poner o quitar el apoyo movil.',
@@ -599,17 +599,29 @@ canvas.addEventListener('click', function (event) {
     if (herramientaActual === 'rotula') {
         let pt = obtenerPuntoEnBarra(x, y);
         if (pt && !pt.barra.esCable) {
-            // Solo cerca de un extremo: si el clic cae en mitad de la
-            // barra no se toca nada (antes liberaba el extremo mas
-            // cercano sin que se notara).
             const Lpx = Math.hypot(pt.barra.n2.x - pt.barra.n1.x,
                                    pt.barra.n2.y - pt.barra.n1.y);
             const distExtremo = Math.min(pt.t, 1 - pt.t) * Lpx;
             if (distExtremo <= 1.5 * GRID_SIZE) {
+                // Junto a un extremo: articular (o desarticular) ese extremo
                 if (pt.t <= 0.5) pt.barra.rotulaN1 = !pt.barra.rotulaN1;
                 else pt.barra.rotulaN2 = !pt.barra.rotulaN2;
             } else {
-                alert('La rotula va junto a un extremo de la barra: haz clic a menos de 1,5 m del nodo que quieres articular.');
+                // En mitad de la barra (rotula interna, tipo Gerber):
+                // se parte la barra en el punto del clic, ajustado a
+                // 0,5 m, y se articula ahi.
+                const paso = GRID_SIZE / 2;
+                const tSnap = Math.round(pt.t * Lpx / paso) * paso / Lpx;
+                const cx = pt.barra.n1.x + tSnap * (pt.barra.n2.x - pt.barra.n1.x);
+                const cy = pt.barra.n1.y + tSnap * (pt.barra.n2.y - pt.barra.n1.y);
+                let nodo = nodos.find(n =>
+                    Math.abs(n.x - cx) < 5 && Math.abs(n.y - cy) < 5);
+                if (!nodo) {
+                    nodo = { x: cx, y: cy, apoyo: null, anguloApoyo: 0 };
+                    nodos.push(nodo);
+                }
+                const partes = dividirBarraEnPunto(pt.barra, cx, cy, nodo);
+                if (partes) partes.barra1.rotulaN2 = true;
             }
         }
         dibujar();
