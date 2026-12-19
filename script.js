@@ -28,6 +28,7 @@ let herramientaActual = 'seleccionar';
 let nodoSeleccionado = null;
 let puntoInicioDistribuida = null;
 let puntosCurva = [];
+let posicionRaton = null;
 let elementoSeleccionadoUI = null;
 
 let pendienteFuerzaPuntual = null;
@@ -37,7 +38,7 @@ let pendienteFuerzaDistribuida = null;
 const AYUDA_HERRAMIENTA = {
     'seleccionar': 'Haz clic en un elemento para verlo o editarlo.',
     'nodo': 'Haz clic para poner un nodo. Si cae sobre una barra, la parte en dos ahi.',
-    'barra': 'Haz clic en el nodo inicial y luego en el final de la barra.',
+    'barra': 'Haz clic en el nodo inicial y luego en el final. Si la barra va casi horizontal o vertical, se endereza sola.',
     'cable': 'Haz clic en el nodo inicial y luego en el final del cable.',
     'barra-curva': 'Tres clics: inicio del arco, final del arco y un punto por el que pasa la curva.',
     'rotula': 'Haz clic en cualquier punto de la barra: si es en mitad, la parte ahi y pone la rotula (tipo Gerber). En un nudo con varias barras se abre una lista para elegir cuales se articulan. Junto a un extremo, articula solo ese extremo.',
@@ -572,8 +573,22 @@ canvas.addEventListener('click', function (event) {
     if (herramientaActual === 'barra' || herramientaActual === 'cable') {
         let nodoDestino = nodoExistente;
         if (!nodoDestino) {
-            nodoDestino = { x: snappedX, y: snappedY, apoyo: null, anguloApoyo: 0 };
-            nodos.push(nodoDestino);
+            // Enderezado automatico: casi horizontal -> horizontal del
+            // todo; casi vertical -> vertical del todo.
+            let destinoX = snappedX, destinoY = snappedY;
+            if (nodoSeleccionado) {
+                if (Math.abs(snappedY - nodoSeleccionado.y) <= GRID_SIZE / 2
+                    && Math.abs(snappedX - nodoSeleccionado.x) > GRID_SIZE) {
+                    destinoY = nodoSeleccionado.y;
+                } else if (Math.abs(snappedX - nodoSeleccionado.x) <= GRID_SIZE / 2
+                    && Math.abs(snappedY - nodoSeleccionado.y) > GRID_SIZE) {
+                    destinoX = nodoSeleccionado.x;
+                }
+            }
+            nodoDestino = nodos.find(n =>
+                Math.abs(n.x - destinoX) < 5 && Math.abs(n.y - destinoY) < 5)
+                || { x: destinoX, y: destinoY, apoyo: null, anguloApoyo: 0 };
+            if (!nodos.includes(nodoDestino)) nodos.push(nodoDestino);
         }
         if (nodoSeleccionado === null) {
             nodoSeleccionado = nodoDestino;
@@ -1046,6 +1061,25 @@ function dibujarEntornoReporte(mostrarReacciones = false) {
         ctx.stroke();
         ctx.restore();
     });
+
+    // Vista previa de la barra que se esta dibujando.
+    if (nodoSeleccionado && posicionRaton
+        && (herramientaActual === 'barra' || herramientaActual === 'cable')) {
+        let px = posicionRaton.x, py = posicionRaton.y;
+        if (Math.abs(py - nodoSeleccionado.y) <= GRID_SIZE / 2
+            && Math.abs(px - nodoSeleccionado.x) > GRID_SIZE) py = nodoSeleccionado.y;
+        else if (Math.abs(px - nodoSeleccionado.x) <= GRID_SIZE / 2
+            && Math.abs(py - nodoSeleccionado.y) > GRID_SIZE) px = nodoSeleccionado.x;
+        ctx.save();
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#3498db';
+        ctx.beginPath();
+        ctx.moveTo(nodoSeleccionado.x, nodoSeleccionado.y);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+        ctx.restore();
+    }
 
     nodos.forEach(nodo => {
         if (nodo.apoyo === 'fijo') dibujarApoyoFijo(nodo.x, nodo.y, nodo.anguloApoyo || 0);
@@ -3233,3 +3267,9 @@ function mostrarEditorRotulasNodo(nodo, extremos) {
     if (btnEliminar) btnEliminar.style.display = 'none';
     abrirModal('modal-edicion');
 }
+
+canvas.addEventListener('mousemove', function (event) {
+    const rect = canvas.getBoundingClientRect();
+    posicionRaton = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    if (nodoSeleccionado) dibujar();
+});

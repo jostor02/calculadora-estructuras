@@ -626,5 +626,32 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     cerca('25 nodo de paso retirado', api.nodos.length, api.barras.length + 1);
 }
 
+// 26. Enderezado automatico: viga casi horizontal sale horizontal.
+{
+    api.nodos = []; api.barras = [];
+    api.fuerzasPuntuales = []; api.fuerzasDistribuidas = []; api.separadores = [];
+    elementoStub('btn-barra').clic();
+    lienzo.clic(M + 1 * G, M + 2 * G);
+    lienzo.clic(M + 12 * G, M + 2.5 * G);
+    cerca('26 viga horizontal', api.barras[0].n1.y === api.barras[0].n2.y ? 1 : 0, 1);
+}
+
+// 27. Ejercicio 2 completo con Q horizontal: reacciones del profesor.
+{
+    const n1 = nodo(0, 0, 'fijo'), n2 = nodo(11, 0, 'fijo'), n3 = nodo(8, 6),
+          n0 = nodo(0, 6), n4 = nodo(11, 6);
+    const viga1 = barra(n0, n3), viga2 = barra(n3, n4),
+          diag = barra(n1, n3), pata = barra(n3, n2, { rotulaN1: true });
+    sandbox.__reporte = '';
+    montar([n1, n2, n3, n0, n4], [viga1, viga2, diag, pata],
+        [puntual(viga2, 11, 6, 100), puntual(viga2, 11, 6, 50, -90)],
+        [distribuida(viga1, 0, 1, 50, 50), distribuida(viga2, 0, 1, 50, 50)]);
+    const rep = sandbox.__reporte.replace(/,/g, '.');
+    cerca('27 H1 profesor', rep.includes('151.14') ? 1 : 0, 1);
+    cerca('27 V1 profesor', rep.includes('247.73') || rep.includes('247.72') ? 1 : 0, 1);
+    cerca('27 H2 profesor', rep.includes('201.14') ? 1 : 0, 1);
+    cerca('27 V2 profesor', rep.includes('402.27') ? 1 : 0, 1);
+}
+
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
 process.exit(fallos === 0 ? 0 : 1);
