@@ -2872,3 +2872,114 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && location
     navigator.serviceWorker.register('service-worker.js').catch(() => {});
 }
 document.getElementById('btn-calcular-estructura').addEventListener('click', calcularEstructura);
+// ================================================================
+//  PAGINA DE INICIO, NAVEGACION Y CALCULADORA GHT
+// ================================================================
+function mostrarVista(nombre) {
+    ['inicio', 'reacciones', 'ght'].forEach(v => {
+        const el = document.getElementById('vista-' + v);
+        if (el) el.hidden = v !== nombre;
+        const nav = document.getElementById('nav-' + v);
+        if (nav && nav.classList) nav.classList.toggle('activo', v === nombre);
+    });
+    if (nombre === 'reacciones' && typeof dibujar === 'function') dibujar();
+}
+
+function calcularGHT() {
+    const num = (id) => {
+        const el = document.getElementById(id);
+        const v = el ? parseInt(el.value, 10) : 0;
+        return Number.isFinite(v) && v > 0 ? v : 0;
+    };
+    const emp = num('ght-empotramientos');
+    const fijos = num('ght-fijos');
+    const moviles = num('ght-moviles');
+    const bielas = num('ght-bielas');
+    const solidos = Math.max(1, num('ght-solidos'));
+    const rigidas = num('ght-rigidas');
+    const articuladas = num('ght-articuladas');
+
+    const CE = 3 * emp + 2 * fijos + moviles + bielas;
+    const GLE = 3;
+    const GHE = CE - GLE;
+    const CI = 3 * rigidas + 2 * articuladas;
+    const GLI = 3 * (solidos - 1);
+    const GHI = CI - GLI;
+    const GHT = GHE + GHI;
+
+    const signo = (v) => (v > 0 ? '+' + v : '' + v);
+    const terminosCE = [
+        emp ? `${emp}×3` : null,
+        fijos ? `${fijos}×2` : null,
+        moviles ? `${moviles}×1` : null,
+        bielas ? `${bielas}×1` : null
+    ].filter(Boolean).join(' + ') || '0';
+    const terminosCI = [
+        rigidas ? `${rigidas}×3` : null,
+        articuladas ? `${articuladas}×2` : null
+    ].filter(Boolean).join(' + ') || '0';
+
+    let clase, veredicto;
+    if (GHT === 0) {
+        clase = 'isostatica';
+        veredicto = '✅ GHT = 0 → estructura isostática: se resuelve con las ecuaciones de equilibrio.';
+        if (GHE > 0 && GHI < 0) {
+            veredicto += ' La hiperestaticidad externa compensa el mecanismo interno, como en el arco triarticulado.';
+        }
+    } else if (GHT > 0) {
+        clase = 'hiperestatica';
+        veredicto = `⚠️ GHT = ${signo(GHT)} → estructura hiperestática de grado ${GHT}: hacen falta ${GHT} ecuación(es) de compatibilidad de deformaciones además del equilibrio.`;
+    } else {
+        clase = 'mecanismo';
+        veredicto = `❌ GHT = ${signo(GHT)} → mecanismo (hipostática): faltan ${Math.abs(GHT)} coacción(es), la estructura se mueve.`;
+    }
+
+    const destino = document.getElementById('ght-resultado');
+    if (destino) {
+        destino.innerHTML = `
+            <div class="paso-texto">
+                <strong>Hiperestaticidad externa</strong><br>
+                CE = ${terminosCE} = ${CE} &nbsp;|&nbsp; GLE = 3<br>
+                GHE = CE − GLE = ${CE} − 3 = <strong>${signo(GHE)}</strong>
+            </div>
+            <div class="paso-texto">
+                <strong>Hiperestaticidad interna</strong><br>
+                CI = ${terminosCI} = ${CI} &nbsp;|&nbsp; GLI = 3·(${solidos} − 1) = ${GLI}<br>
+                GHI = CI − GLI = ${CI} − ${GLI} = <strong>${signo(GHI)}</strong>
+            </div>
+            <div class="paso-texto">
+                <strong>Total</strong><br>
+                GHT = GHE + GHI = (${signo(GHE)}) + (${signo(GHI)}) =
+                <span class="resaltado-amarillo">GHT = ${signo(GHT)}</span>
+            </div>
+            <div class="ght-veredicto ${clase}">${veredicto}</div>`;
+    }
+    return { CE, GHE, CI, GLI, GHI, GHT };
+}
+
+(function iniciarNavegacionYGHT() {
+    const enlazar = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el && el.addEventListener) el.addEventListener('click', fn);
+    };
+    enlazar('nav-inicio', () => mostrarVista('inicio'));
+    enlazar('nav-reacciones', () => mostrarVista('reacciones'));
+    enlazar('nav-ght', () => mostrarVista('ght'));
+    enlazar('tarjeta-reacciones', () => mostrarVista('reacciones'));
+    enlazar('tarjeta-ght', () => mostrarVista('ght'));
+    enlazar('btn-calcular-ght', calcularGHT);
+    if (document.querySelectorAll) {
+        document.querySelectorAll('.btn-ejemplo').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const valores = (btn.dataset.ght || '').split(',').map(Number);
+                const ids = ['ght-empotramientos', 'ght-fijos', 'ght-moviles',
+                    'ght-bielas', 'ght-solidos', 'ght-rigidas', 'ght-articuladas'];
+                ids.forEach((id, i) => {
+                    const el = document.getElementById(id);
+                    if (el) el.value = valores[i] ?? 0;
+                });
+                calcularGHT();
+            });
+        });
+    }
+})();

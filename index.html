@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Calculadora de Estructuras</title>
     <!-- Enlace al archivo de estilos -->
-    <link rel="stylesheet" href="style.css?v=15">
+    <link rel="stylesheet" href="style.css?v=16">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icon.svg" type="image/svg+xml">
     <meta name="theme-color" content="#2c3e50">
@@ -13,13 +13,122 @@
 </head>
 <body>
 
+    <header class="cabecera-app">
+        <div class="cabecera-titulo">🏗️ Calculadora de Estructuras <span>Estructuras 1 · UA</span></div>
+        <nav class="cabecera-nav">
+            <button class="btn-nav activo" id="nav-inicio">Inicio</button>
+            <button class="btn-nav" id="nav-reacciones">Reacciones y diagramas</button>
+            <button class="btn-nav" id="nav-ght">Grado de hiperestaticidad</button>
+        </nav>
+    </header>
+
+    <!-- PAGINA DE INICIO -->
+    <main id="vista-inicio" class="vista">
+        <section class="inicio-hero">
+            <h1>¿Qué quieres calcular?</h1>
+            <p>Herramientas de estudio de Estructuras 1, con el método de clase:
+               paso a paso como en el examen.</p>
+        </section>
+        <section class="tarjetas">
+            <button class="tarjeta" id="tarjeta-reacciones">
+                <span class="tarjeta-icono">📐</span>
+                <span class="tarjeta-titulo">Reacciones y diagramas</span>
+                <span class="tarjeta-texto">Dibuja la estructura, pon apoyos, rótulas y cargas,
+                y obtén las reacciones con la resolución a mano por tramos y los
+                diagramas de axil, cortante y flector.</span>
+                <span class="tarjeta-entrar">Entrar →</span>
+            </button>
+            <button class="tarjeta" id="tarjeta-ght">
+                <span class="tarjeta-icono">🧮</span>
+                <span class="tarjeta-titulo">Grado de hiperestaticidad (GHT)</span>
+                <span class="tarjeta-texto">El apartado que suele abrir el examen:
+                GHE, GHI y GHT contando coacciones y grados de libertad,
+                con ejemplos de examen para practicar.</span>
+                <span class="tarjeta-entrar">Entrar →</span>
+            </button>
+            <div class="tarjeta tarjeta-pronto">
+                <span class="tarjeta-icono">🔩</span>
+                <span class="tarjeta-titulo">Tensiones y dimensionado</span>
+                <span class="tarjeta-texto">Navier, σ = M/W y secciones. Tema 5.</span>
+                <span class="tarjeta-entrar">Próximamente</span>
+            </div>
+            <div class="tarjeta tarjeta-pronto">
+                <span class="tarjeta-icono">📏</span>
+                <span class="tarjeta-titulo">Deformaciones</span>
+                <span class="tarjeta-texto">Elástica, flechas y giros, teoremas de Mohr. Tema 6.</span>
+                <span class="tarjeta-entrar">Próximamente</span>
+            </div>
+            <div class="tarjeta tarjeta-pronto">
+                <span class="tarjeta-icono">🗼</span>
+                <span class="tarjeta-titulo">Pandeo</span>
+                <span class="tarjeta-texto">Carga crítica de Euler y esbeltez. Tema 7.</span>
+                <span class="tarjeta-entrar">Próximamente</span>
+            </div>
+            <div class="tarjeta tarjeta-pronto">
+                <span class="tarjeta-icono">🪢</span>
+                <span class="tarjeta-titulo">Cables y cerchas</span>
+                <span class="tarjeta-texto">Ecuación del cable, tracciones y axiles. Tema 8.</span>
+                <span class="tarjeta-entrar">Próximamente</span>
+            </div>
+        </section>
+    </main>
+
+    <!-- CALCULADORA GHT -->
+    <main id="vista-ght" class="vista" hidden>
+        <section class="ght-panel">
+            <h1>Grado de hiperestaticidad total (GHT)</h1>
+            <p class="ght-intro">Cuenta las coacciones como en clase. Una <strong>biela</strong>
+            es una barra biarticulada que apoya la estructura (1 coacción según su directriz).
+            Los <strong>sólidos</strong> son las piezas rígidas en que se divide la estructura
+            al cortar por las rótulas internas.</p>
+
+            <div class="ght-ejemplos">
+                <span>Ejemplos de examen:</span>
+                <button class="btn-ejemplo" data-ght="0,1,1,1,2,0,1">Gerber del examen</button>
+                <button class="btn-ejemplo" data-ght="0,2,0,0,2,0,1">Control con arco</button>
+                <button class="btn-ejemplo" data-ght="0,1,1,0,1,0,0">Viga biapoyada</button>
+                <button class="btn-ejemplo" data-ght="1,0,0,0,1,0,0">Ménsula empotrada</button>
+                <button class="btn-ejemplo" data-ght="2,0,0,0,1,0,0">Viga biempotrada</button>
+                <button class="btn-ejemplo" data-ght="0,2,0,0,2,0,1">Arco triarticulado</button>
+            </div>
+
+            <div class="ght-columnas">
+                <fieldset>
+                    <legend>Enlaces exteriores (CE)</legend>
+                    <label>Empotramientos <span>× 3 coacciones</span>
+                        <input type="number" id="ght-empotramientos" min="0" value="0"></label>
+                    <label>Apoyos fijos <span>× 2</span>
+                        <input type="number" id="ght-fijos" min="0" value="1"></label>
+                    <label>Apoyos móviles <span>× 1</span>
+                        <input type="number" id="ght-moviles" min="0" value="1"></label>
+                    <label>Bielas (barras biarticuladas) <span>× 1</span>
+                        <input type="number" id="ght-bielas" min="0" value="0"></label>
+                </fieldset>
+                <fieldset>
+                    <legend>Constitución interna (CI)</legend>
+                    <label>Sólidos (piezas rígidas)
+                        <input type="number" id="ght-solidos" min="1" value="1"></label>
+                    <label>Uniones internas rígidas <span>× 3 coacciones</span>
+                        <input type="number" id="ght-rigidas" min="0" value="0"></label>
+                    <label>Uniones internas articuladas <span>× 2</span>
+                        <input type="number" id="ght-articuladas" min="0" value="0"></label>
+                </fieldset>
+            </div>
+
+            <button class="btn-accion ght-calcular" id="btn-calcular-ght">⚙️ Calcular GHT</button>
+            <div id="ght-resultado" class="ght-resultado"></div>
+        </section>
+    </main>
+
+    <div id="vista-reacciones" class="vista" hidden>
+
     <div class="contenedor-principal">
         
         <!-- BARRA LATERAL DE HERRAMIENTAS -->
         <div class="barra-herramientas">
             <h2>Herramientas</h2>
             <p id="ayuda-herramienta" style="font-size:0.82rem;color:#bdc3c7;margin:0;line-height:1.35;">Haz clic en un elemento para verlo o editarlo.</p>
-            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 15</p>
+            <p style="font-size:0.72rem;color:#7f8c8d;margin:0;">Version 16</p>
             
             <div class="grupo-herramientas">
                 <button class="btn-herramienta activo" id="btn-seleccionar">🖱️ Seleccionar</button>
@@ -60,6 +169,7 @@
             <canvas id="lienzo" width="800" height="600"></canvas>
         </div>
 
+    </div>
     </div>
 
     <!-- VENTANAS EMERGENTES (MODALES) -->
@@ -117,8 +227,8 @@
 
     <!-- SCRIPTS -->
     <!-- Es fundamental que math.js cargue ANTES que script.js -->
-    <script src="math.js?v=15"></script>
-    <script src="script.js?v=15"></script>
+    <script src="math.js?v=16"></script>
+    <script src="script.js?v=16"></script>
 
 </body>
 </html>

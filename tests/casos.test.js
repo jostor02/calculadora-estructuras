@@ -62,7 +62,7 @@ const codigo = fs.readFileSync(path.join(raiz, 'math.js'), 'utf8') + '\n' +
         get fuerzasDistribuidas() { return fuerzasDistribuidas; }, set fuerzasDistribuidas(v) { fuerzasDistribuidas = v; },
         get separadores() { return separadores; }, set separadores(v) { separadores = v; },
         get ultimoCalculo() { return ultimoCalculo; },
-        calcularEstructura, segmentosDistribuida, GRID_SIZE, MARGIN
+        calcularEstructura, segmentosDistribuida, calcularGHT, GRID_SIZE, MARGIN
     };`;
 vm.runInContext(codigo, sandbox);
 const api = sandbox.__api;
@@ -505,6 +505,27 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
         rep.includes('Resolución paso a paso') ? 1 : 0, 0);
     cerca('19 hiperestatica bloque matricial',
         rep.includes('método matricial') ? 1 : 0, 1);
+}
+
+// 20. Calculadora GHT: Gerber del examen y biempotrada.
+{
+    const poner = (emp, fijos, moviles, bielas, solidos, rigidas, articuladas) => {
+        elementoStub('ght-empotramientos').value = emp;
+        elementoStub('ght-fijos').value = fijos;
+        elementoStub('ght-moviles').value = moviles;
+        elementoStub('ght-bielas').value = bielas;
+        elementoStub('ght-solidos').value = solidos;
+        elementoStub('ght-rigidas').value = rigidas;
+        elementoStub('ght-articuladas').value = articuladas;
+        return api.calcularGHT();
+    };
+    const gerber = poner(0, 1, 1, 1, 2, 0, 1);
+    cerca('20 Gerber CE', gerber.CE, 4);
+    cerca('20 Gerber GHE', gerber.GHE, 1);
+    cerca('20 Gerber GHI', gerber.GHI, -1);
+    cerca('20 Gerber GHT', gerber.GHT, 0);
+    cerca('20 biempotrada GHT', poner(2, 0, 0, 0, 1, 0, 0).GHT, 3);
+    cerca('20 biapoyada GHT', poner(0, 1, 1, 0, 1, 0, 0).GHT, 0);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
