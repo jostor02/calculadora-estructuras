@@ -529,8 +529,12 @@ function dividirBarraEnPunto(barra, x, y, nuevoNodo) {
 // --- EVENTO CLICK EN LIENZO (MODIFICADO: snap a 0.5 m) ---
 canvas.addEventListener('click', function (event) {
     const rect = canvas.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
+    // El lienzo puede verse escalado en pantalla: pasar el clic a
+    // coordenadas internas del lienzo.
+    const escalaX = rect.width ? canvas.width / rect.width : 1;
+    const escalaY = rect.height ? canvas.height / rect.height : 1;
+    const x = (event.clientX - rect.left) * escalaX;
+    const y = (event.clientY - rect.top) * escalaY;
 
     if (x < MARGIN || y < MARGIN) return;
 
@@ -3270,6 +3274,9 @@ function mostrarEditorRotulasNodo(nodo, extremos) {
 
 canvas.addEventListener('mousemove', function (event) {
     const rect = canvas.getBoundingClientRect();
-    posicionRaton = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const escalaX = rect.width ? canvas.width / rect.width : 1;
+    const escalaY = rect.height ? canvas.height / rect.height : 1;
+    posicionRaton = { x: (event.clientX - rect.left) * escalaX,
+        y: (event.clientY - rect.top) * escalaY };
     if (nodoSeleccionado) dibujar();
 });
