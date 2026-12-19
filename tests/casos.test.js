@@ -448,11 +448,16 @@ function cerca(nombre, obtenido, esperado, tol = 1e-6) {
     const contiene = (txt) => rep.includes(txt) ? 1 : 0;
     cerca('17 informe despiece', contiene('Despiece de la Estructura'), 1);
     cerca('17 informe tramo 3', contiene('Tramo 3'), 1);
-    cerca('17 informe fuerza rotula 22,5', contiene('Fy = 22.50 kN'), 1);
+    cerca('17 informe pasos a mano', contiene('Paso 1'), 1);
+    cerca('17 informe SigmaM', contiene('ΣM = 0'), 1);
+    cerca('17 informe V 22,50', contiene('22,50 kN'), 1);
+    cerca('17 informe alfa', contiene('α = 63,43'), 1);
     cerca('17 informe q continua 12 m', contiene('entre (0.00, 0.00) y (12.00, 0.00)'), 1);
-    cerca('17 informe sin corte mal rotulado', contiene('Corte en'), 0);
-    cerca('17 informe equilibrios tramo',
-        (rep.match(/Equilibrio del tramo/g) || []).length, 3);
+    cerca('17 informe ley M tramo principal',
+        contiene('M(x) = -45,00 + 37,50·x'), 1);
+    cerca('17 informe qL2/8', contiene('q·L²/8'), 1);
+    cerca('17 informe resoluciones tramo',
+        (rep.match(/Resolución del Tramo/g) || []).length, 3);
 }
 
 console.log(fallos === 0 ? '\nTodos los casos pasan.' : `\n${fallos} fallo(s).`);
